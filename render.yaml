@@ -29,9 +29,9 @@ services:
       - key: AI_MODE
         value: mock
       - key: ADMIN_EMAIL
-        sync: false
+        value: admin@example.com
       - key: ADMIN_PASSWORD
-        sync: false
+        generateValue: true
 
   - type: web
     name: webfinal-course-web
