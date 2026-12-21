@@ -1,5 +1,10 @@
-# AI assistant use
+# Использование AI при разработке
 
-An AI coding assistant helped draft and revise application code, migration files, documentation, and smoke checks. The implementation was run through a Docker production build, frontend lint, and API smoke checks. Before submission, team members should review and be ready to explain every changed module, especially authorization, upload validation, WebSocket tickets, embedding generation, and migrations.
+В проекте использован AI-помощник для разбора технического задания, реализации частей Next.js/FastAPI приложения, документации и сценариев проверки. Итоговую работу перед сдачей должны прочитать и объяснить участники команды, особенно авторизацию, миграцию данных видео, контроль диапазонов, WebSocket tickets, GraphQL DataLoader и алгоритм поиска.
 
-The product's mock AI mode uses deterministic hashed bag-of-words vectors and does not send catalog or user content over the network. Live mode sends only public course fields and the user's question or interests to the configured OpenAI API. The API key is read from server environment variables and must not be committed.
+В AI-функциях есть два режима:
+
+- `AI_MODE=mock` (по умолчанию) строит детерминированные векторы локально; пользовательские интересы и вопросы не передаются наружу.
+- `AI_MODE=live` использует OpenAI embedding/chat API. Внешнему провайдеру передаются открытые поля курсов и запрос пользователя; секрет ключа читается только API из окружения и не должен попадать в git.
+
+Live mode не проверяется без отдельного ключа и сетевого доступа. В локальной демонстрации достаточно mock mode. См. также [архитектурные решения](ARCHITECTURE.md) и [план демонстрации](DEMO.md).

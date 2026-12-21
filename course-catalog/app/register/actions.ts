@@ -9,7 +9,7 @@ export async function register(_state: RegisterState, formData: FormData): Promi
     const response = await fetch(`${API_URL}/auth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), cache: "no-store" });
     if (!response.ok) return { error: response.status === 409 ? "Этот email уже зарегистрирован" : "Проверьте имя, email и пароль (15–128 символов)" };
     const result = await response.json() as { access_token: string };
-    await saveToken(result.access_token, 15 * 60);
+    await saveToken(result.access_token, Number(process.env.ACCESS_TOKEN_MINUTES ?? "15") * 60);
   } catch { return { error: "Сервис регистрации временно недоступен" }; }
   redirect("/account");
 }

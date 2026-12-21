@@ -1,20 +1,62 @@
-# Project proposal: Course Catalog
+# Предложение финального проекта WEB_Final
 
-## Scope
+## Назначение и сценарии
 
-Build a course catalog with student registration, admin course and lesson management, protected video playback, learning progress, realtime counters, and AI-assisted course discovery.
+WEB_Final — каталог учебных курсов с видеоматериалами, записями студентов и отслеживанием обучения. Гость просматривает каталог и список уроков; студент регистрируется, записывается, смотрит доступные видео и отмечает уроки пройденными; администратор управляет курсами, уроками и загрузками. AI-помощник ищет курсы по смыслу и отвечает с источниками. Счётчики курса обновляются через WebSocket.
 
-## Additional features selected
+## Выбранные дополнительные функции
 
-1. **Similar courses (1 point)** — `GET /courses/{id}/similar` ranks courses by deterministic mock or live embedding similarity. The current course is removed from its own results. It needs no AI provider request in mock mode.
-2. **Favorites (1 point)** — a student can save and remove courses, see saved status on catalog/course pages, and visit `/favorites`. A unique database constraint prevents duplicates. API tests cover wrong-role and duplicate scenarios.
+| Функция | Причина выбора | Доступ и маршруты |
+| --- | --- | --- |
+| Похожие курсы | Повторно использует каталог и embeddings; показывает применение семантической близости без вызова чат-модели. | Все: `GET /courses/{id}/similar`; блок на странице курса. |
+| Избранное | Даёт студенту личный список и проверяет уникальность связи в базе. | Только студент: `GET /favorites`, `GET/POST/DELETE /favorites/{courseId}`; `/favorites`. |
 
-This is two basic feature points, sufficient for a three-person team. Confirm or revise if the final team has four members.
+Обе функции затрагивают UI, API и PostgreSQL; отрицательные сценарии проверяются в `check_all.py`. Оценка за функции зависит от фактического числа участников и решения преподавателя.
 
-## Architecture
+Сертификат — часть учебного процесса: студент получает его при завершении всех видеоуроков и может дать проверяющему ссылку `/verify/<код>`. Эта функция не заявляется как дополнительная FX-фишка.
 
-Next.js server routes hold the JWT in an httpOnly cookie and forward protected requests to FastAPI. PostgreSQL stores catalog, enrollment, lesson, progress, embedding, and favorite data. Video files use a persistent Compose volume. Mock embeddings provide local search and recommendations without network access. Live AI uses the official OpenAI Python SDK when `AI_MODE=live` and a server-side key is configured.
+## Архитектура и модель данных
 
-## Risks and limits
+```mermaid
+flowchart LR
+  B[Браузер] -->|same-origin, httpOnly cookie| W[Next.js UI и BFF]
+  W -->|REST и GraphQL, Bearer JWT| A[FastAPI]
+  B -->|одноразовый билет| A
+  A --> D[(PostgreSQL)]
+  A --> V[(Docker volume видео)]
+  A -. live mode .-> O[OpenAI]
+```
 
-Single API process for in-memory WebSocket fan-out and rate-limit state. Public deployment and shared storage are outside the current local run. The current smoke suite is below the TЗ's 50-check target; team member details and review history must be added by the team.
+```mermaid
+erDiagram
+  STUDENT ||--o{ ENROLLMENT : joins
+  COURSE ||--o{ ENROLLMENT : contains
+  COURSE ||--o{ LESSON : contains
+  STUDENT ||--o{ LESSON_PROGRESS : completes
+  LESSON ||--o{ LESSON_PROGRESS : tracks
+  STUDENT ||--o{ FAVORITE : saves
+  COURSE ||--o{ FAVORITE : saved_as
+  COURSE ||--o| COURSE_EMBEDDING : indexed_by
+  STUDENT ||--o| USER : authenticates_as
+```
+
+Входящие действия и приватное видео идут через Next.js; FastAPI повторно проверяет роль и владельца. Публичные чтения каталога разрешены напрямую. Полная ER-модель и объяснение решений — в [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## План работ по неделям
+
+Это план распределения ответственности по ролям; имена участников нужно внести по фактическому составу команды.
+
+| Неделя | Работа и ответственные роли | Артефакт |
+| --- | --- | --- |
+| 10 | Backend: вход, права, CRUD; Frontend: сессия и формы; DevOps/AI: проверки безопасности. | PR с FR, API, SEC и QA проверками. |
+| 11 | Backend: уроки и видео; Frontend: каталог и админка; DevOps/AI: Compose и миграции. | Работающий запуск и upload/Range. |
+| 12 | Backend: прогресс и WebSocket; Frontend: плеер и живые счётчики; DevOps/AI: N+1 и проверочный скрипт. | Демонстрация ядра и фишек. |
+| 13 | DevOps/AI: AI mock/live; Backend: рекомендации и лимиты; Frontend: страница помощника. | Проверки рекомендаций и отказа AI. |
+| 14 | Все роли: смысловой поиск, RAG, функции, безопасность и документация. | Замороженная сборка с полным `check_all.py`. |
+| 15 | DevOps/AI: HTTPS и хранение; все: репетиция и review. | Публичная демонстрация и сдача. |
+
+## Риски и ограничения
+
+- Live AI зависит от API-ключа, сети и лимитов; mock mode сохраняет автономную демонстрацию.
+- Один процесс API и локальный volume подходят для учебного Compose запуска. Для нескольких реплик понадобятся общий pub/sub, согласованное хранилище видео и распределённые лимиты.
+- Публичный HTTPS адрес, командные PR/review и имена участников не выдумываются: их можно подтвердить только после фактического размещения и работы команды.

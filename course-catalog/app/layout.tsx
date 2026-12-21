@@ -28,25 +28,27 @@ export default function RootLayout({
                 Course<span className="text-red-600">Catalog</span>
               </span>
             </Link>
-            <div className="flex gap-1 sm:gap-2 text-sm font-semibold tracking-wide">
+            <div className="flex max-w-full flex-wrap justify-end gap-1 text-sm font-semibold tracking-wide">
               <Link href="/" className="inline-flex items-center rounded-md px-3 py-2 text-zinc-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600 transition-colors">
-                Home
+                Главная
               </Link>
               <Link href="/courses" className="inline-flex items-center rounded-md px-3 py-2 text-zinc-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600 transition-colors">
-                Courses
+                Курсы
               </Link>
-              <Link href="/filter" className="rounded-md px-3 py-2 hover:bg-red-50">Filter</Link>
+              <Link href="/filter" className="rounded-md px-3 py-2 hover:bg-red-50">Фильтр</Link>
               <Link href="/about" className="inline-flex items-center rounded-md px-3 py-2 text-zinc-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600 transition-colors">
-                About
+                О проекте
               </Link>
               <Link href="/login" className="inline-flex items-center rounded-md px-3 py-2 text-zinc-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600 transition-colors">
-                Sign in
+                Войти
               </Link>
-              <Link href="/register" className="inline-flex items-center rounded-md px-3 py-2 text-zinc-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600 transition-colors">Register</Link>
+              <Link href="/register" className="inline-flex items-center rounded-md px-3 py-2 text-zinc-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600 transition-colors">Регистрация</Link>
+              <Link href="/my-courses" className="inline-flex items-center rounded-md px-3 py-2 text-zinc-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600 transition-colors">Мои курсы</Link>
+              <Link href="/verify" className="inline-flex items-center rounded-md px-3 py-2 text-zinc-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600 transition-colors">Проверить сертификат</Link>
               <Link href="/assistant" className="inline-flex items-center rounded-md px-3 py-2 text-zinc-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600 transition-colors">AI</Link>
               <Link href="/favorites" className="inline-flex items-center rounded-md px-3 py-2 text-zinc-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600 transition-colors">Избранное</Link>
               <Link href="/account" className="inline-flex items-center rounded-md px-3 py-2 text-zinc-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600 transition-colors">
-                Account
+                Профиль
               </Link>
             </div>
           </nav>

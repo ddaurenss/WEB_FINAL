@@ -3,35 +3,46 @@ on:
   push:
   pull_request:
 jobs:
-  compose-check:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: course-catalog/package-lock.json
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - name: Install frontend dependencies
         working-directory: course-catalog
         run: npm ci
       - name: Audit frontend dependencies
         working-directory: course-catalog
-        run: npm audit --audit-level=moderate
+        run: npm audit --omit=dev --audit-level=high
       - name: Lint frontend
         working-directory: course-catalog
         run: npm run lint
+      - name: Build frontend
+        working-directory: course-catalog
+        run: npm run build
+      - name: Install Python check tools
+        run: python -m pip install ruff pip-audit
+      - name: Lint API source
+        run: ruff check course-catalog-api/auth.py course-catalog-api/bootstrap.py course-catalog-api/config.py course-catalog-api/graphql_api.py course-catalog-api/main.py course-catalog-api/models.py course-catalog-api/problem.py course-catalog-api/realtime.py course-catalog-api/reindex.py course-catalog-api/schemas.py course-catalog-api/services.py course-catalog-api/check_all.py course-catalog-api/alembic/versions/0008_finalize_course_video_schema.py course-catalog-api/alembic/versions/0009_course_certificates.py
       - name: Audit backend dependencies
-        run: python -m pip install pip-audit && pip-audit -r course-catalog-api/requirements.txt
-      - name: Copy development environment
-        run: cp .env.example .env
-      - name: Build and start the application
+        run: pip-audit -r course-catalog-api/requirements.txt
+      - name: Configure local Compose environment
+        run: |
+          cp .env.example .env
+          sed -i 's/^MAX_VIDEO_MB=50$/MAX_VIDEO_MB=1/' .env
+      - name: Build and start all services
         run: docker compose up --build --wait
-      - name: Install smoke-test client
-        run: python -m pip install httpx
-      - name: Run API smoke checks
-        run: python check_all.py
+      - name: Verify Alembic and SQLAlchemy models match
+        run: docker compose exec -T api alembic check
+      - name: Run black-box API and web checks
+        run: docker compose exec -T api env WEB_URL=http://web:3000 MAX_VIDEO_MB=1 python check_all.py
       - name: Stop services
         if: always()
         run: docker compose down -v

@@ -6,7 +6,7 @@ import { API_URL } from "@/lib/api";
 import { FavoriteButton } from "@/components/FavoriteButton";
 type Favorite = { id: string; title: string; description: string; credits: number; likes: number; level: string };
 export default async function FavoritesPage() {
-  const user = await verifySession(); if (user.role !== "student") redirect("/courses");
+  const user = await verifySession("/favorites"); if (user.role !== "student") redirect("/courses");
   const token = await readToken(); const response = await fetch(`${API_URL}/favorites`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
   if (!response.ok) throw new Error(`Не удалось загрузить избранное (${response.status})`);
   const courses = await response.json() as Favorite[];

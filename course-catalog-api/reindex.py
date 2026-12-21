@@ -1,20 +1,49 @@
-"""Refresh deterministic mock or configured live course vectors."""
-from sqlalchemy import select
+"""Refresh missing or stale course embeddings without changing course records."""
+
+import logging
+
 from db import SessionLocal
+from embeddings import content, content_hash
+from fastapi import HTTPException
+from main import _embed_text, _embedding_model_name
 from models import Course, CourseEmbedding
-from embeddings import MODEL as MOCK_MODEL, content as course_content, content_hash
-from config import settings
-from main import _embed_text
-model = settings.openai_embedding_model if settings.ai_mode == "live" else MOCK_MODEL
-with SessionLocal() as db:
-    for course in db.scalars(select(Course)).all():
-        digest = content_hash(course)
-        row = db.get(CourseEmbedding, course.id)
-        if row is None or row.content_hash != digest or row.model != model:
-            vector = _embed_text(course_content(course))
-            if row is None:
-                db.add(CourseEmbedding(course_id=course.id, model=model, content_hash=digest, embedding=vector))
-            else:
-                row.model, row.content_hash, row.embedding = model, digest, vector
-    db.commit()
-print("Course embeddings are current")
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logger = logging.getLogger("course_catalog.reindex")
+
+
+def main() -> int:
+    updated = 0
+    failed = 0
+    with SessionLocal() as db:
+        model_name = _embedding_model_name()
+        courses = db.scalars(select(Course).order_by(Course.id)).all()
+        for course in courses:
+            digest = content_hash(course)
+            row = db.get(CourseEmbedding, course.id)
+            if row is not None and row.content_hash == digest and row.model == model_name:
+                continue
+            try:
+                vector = _embed_text(content(course))
+                if row is None:
+                    row = CourseEmbedding(course_id=course.id, model=model_name,
+                                          content_hash=digest, embedding=vector)
+                    db.add(row)
+                else:
+                    row.model = model_name
+                    row.content_hash = digest
+                    row.embedding = vector
+                db.commit()
+                updated += 1
+            except (HTTPException, SQLAlchemyError, TypeError, ValueError):
+                db.rollback()
+                failed += 1
+                logger.warning("embedding_failed course_id=%s", course.id)
+    logger.info("reindex_finished updated=%s failed=%s", updated, failed)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

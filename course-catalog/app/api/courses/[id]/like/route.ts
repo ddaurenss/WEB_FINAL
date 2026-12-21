@@ -1,6 +1,8 @@
 import { API_URL } from "@/lib/api";
 import { readToken } from "@/lib/session";
-export async function POST(_request: Request, context: { params: Promise<{ id: string }> }) {
+import { sameOriginFailure } from "@/lib/origin";
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const rejected = sameOriginFailure(request); if (rejected) return rejected;
   const token = await readToken();
   if (!token) return Response.json({ detail: "Authentication required" }, { status: 401 });
   const { id } = await context.params;

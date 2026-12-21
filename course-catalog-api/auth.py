@@ -1,20 +1,25 @@
 """Authentication and reusable access rules."""
+import logging
+import threading
+import time
 from typing import Annotated
-import threading, time
+
 import jwt
+import services
+from db import get_db
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from models import User
+from schemas import RegisterIn, RegistrationOut, Token
+from security import DUMMY_HASH, create_access_token, password_hash, read_access_token
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from db import get_db
-from models import User
-from schemas import Token, RegisterIn
-from models import Student
-from security import DUMMY_HASH, create_access_token, password_hash, read_access_token
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = logging.getLogger("course_catalog.auth")
 _login_attempts: dict[str, list[float]] = {}
 _login_lock = threading.Lock()
+_login_last_prune = 0.0
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login", auto_error=False)
 SessionDep = Annotated[Session, Depends(get_db)]
 TokenDep = Annotated[str | None, Depends(oauth2_scheme)]
@@ -28,37 +33,45 @@ def authenticate(db: Session, email: str, password: str) -> User | None:
     valid = password_hash.verify(password, hashed)
     return user if user and valid else None
 
-@router.post("/login", response_model=Token)
+@router.post("/login", response_model=Token, summary="Log in and issue a short-lived JWT")
 def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request, db: SessionDep):
-    key = f"{request.client.host if request.client else 'unknown'}:{form.username.casefold()}"
+    global _login_last_prune
+    email = "".join(char for char in form.username.casefold() if char.isprintable())[:254]
+    key = email
     now = time.monotonic()
     with _login_lock:
+        if now - _login_last_prune >= 60:
+            for old_key, old_attempts in list(_login_attempts.items()):
+                fresh = [stamp for stamp in old_attempts if now - stamp < 900]
+                if fresh:
+                    _login_attempts[old_key] = fresh
+                else:
+                    _login_attempts.pop(old_key, None)
+            _login_last_prune = now
         attempts = [stamp for stamp in _login_attempts.get(key, []) if now - stamp < 900]
         _login_attempts[key] = attempts
-        if len(attempts) >= 5: raise HTTPException(429, "Too many login attempts")
+        if len(attempts) >= 5:
+            logger.warning("login_rate_limited email=%s ip=%s", email,
+                           request.client.host if request.client else "unknown")
+            raise HTTPException(429, "Too many login attempts", headers={"Retry-After": "900"})
     user = authenticate(db, form.username, form.password)
     if user is None:
         with _login_lock: _login_attempts.setdefault(key, []).append(now)
+        logger.warning("login_failed email=%s ip=%s", email,
+                       request.client.host if request.client else "unknown")
         raise unauthorized("Invalid e-mail or password")
     with _login_lock: _login_attempts.pop(key, None)
+    logger.info("login_succeeded user_id=%s", user.id)
     return Token(access_token=create_access_token(user.id))
 
-@router.post("/register", status_code=201)
+@router.post("/register", status_code=201, response_model=RegistrationOut,
+             summary="Register a student and issue a JWT")
 def register(data: RegisterIn, db: SessionDep):
-    email = data.email.casefold()
-    if db.scalar(select(User.id).where(User.email == email)) or db.scalar(select(Student.id).where(Student.email == email)):
-        from services import ServiceError
-        raise ServiceError("EMAIL_TAKEN", "E-mail is already in use")
-    student = Student(name=data.name, email=email)
-    db.add(student)
-    db.flush()
-    user = User(email=email, password_hash=password_hash.hash(data.password), role="student", student_id=student.id)
-    db.add(user)
-    db.commit()
+    student, user = services.register_student(db, data.name, data.email, password_hash.hash(data.password))
     return {"id": user.id, "email": user.email, "role": user.role, "studentId": student.id,
             "access_token": create_access_token(user.id), "token_type": "bearer"}
 
-def get_optional_user(token: TokenDep, db: SessionDep) -> User | None:
+def get_optional_user(token: TokenDep, db: SessionDep, request: Request) -> User | None:
     if token is None:
         return None
     try:
@@ -68,6 +81,7 @@ def get_optional_user(token: TokenDep, db: SessionDep) -> User | None:
     user = db.get(User, user_id)
     if user is None:
         raise unauthorized("Invalid or expired token")
+    request.state.user_id = user.id
     return user
 
 def get_current_user(user: Annotated[User | None, Depends(get_optional_user)]) -> User:

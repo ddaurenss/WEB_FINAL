@@ -1,5 +1,6 @@
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env")
@@ -16,7 +17,17 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     openai_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
-    embedding_dimensions: int = 64
-    search_min_score: float = 0.05
+    embedding_dimensions: int = 512
+    search_min_score: float = 0.15
+
+    @model_validator(mode="after")
+    def production_settings_are_safe(self):
+        if self.env == "production" and self.secret_key.startswith("local-"):
+            raise ValueError("Set a unique SECRET_KEY before starting in production")
+        if self.ai_mode not in {"mock", "live"}:
+            raise ValueError("AI_MODE must be 'mock' or 'live'")
+        if self.access_token_minutes < 1 or self.access_token_minutes > 1440:
+            raise ValueError("ACCESS_TOKEN_MINUTES must be between 1 and 1440")
+        return self
 
 settings = Settings()

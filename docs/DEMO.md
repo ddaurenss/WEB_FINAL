@@ -1,13 +1,28 @@
-# Demo outline
+# План демонстрации — 7 минут
 
-1. Start the stack and show the course catalog and course page.
-2. Sign in with a demo student, open My Courses, and enroll in a course.
-3. Sign out and sign in as the local demo admin; show course and lesson APIs in Swagger.
-4. Upload an MP4/WebM body to an admin lesson endpoint and verify the stored file persists in the video volume.
-5. Play a lesson through the same-origin Next.js route; seek and inspect Range (206).
-6. Mark the lesson complete and show the progress endpoint.
-7. Open the course in two windows and like/enroll to show live counters.
-8. Save a course to Favorites, open `/favorites`, and remove it.
-9. Open `/assistant`, run a recommendation and a catalog question; show course source links.
+## Подготовка
 
-Before the class demonstration, use a prepared small sample video and fill in team names and the exact lecture-aligned scenario.
+1. Запустить Compose командами из README и проверить `docker compose ps` — у PostgreSQL, API и web статус healthy.
+2. Открыть каталог и страницы входа в двух вкладках. Подготовить локальный ролик `course-catalog-api/seed/sample.mp4` (5 секунд, MP4, меньше 1 МБ).
+3. Учётные записи: администратор `admin@example.com / admin-demo-password`; для сравнения прогресса есть `aigerim@example.com / aigerim-demo-pass` с одним пройденным уроком. Студента для регистрации создайте прямо во время сценария.
+4. Записать веб-адрес в локальной сети аудитории до показа. Live AI демонстрировать только если заранее настроен API key; основной сценарий всегда работает в mock mode.
+
+## Сценарий
+
+| Время | Действие и фраза для показа |
+| --- | --- |
+| 0:00–0:35 | Открыть главную и каталог. «Каталог не зависит от авторизации: курс можно отфильтровать по уровню и типу, отсортировать и листать страницами». |
+| 0:35–1:10 | Открыть `Modern Frontend`. Показать длину курса, 3 видеоурока, список, превью, похожие курсы и счётчики. «Список доступен гостю, закрытые уроки открываются после записи». |
+| 1:10–1:45 | Зарегистрировать нового студента и записаться на курс. На второй вкладке открыть ту же страницу; нажать лайк или записать другую учётную запись, показать изменение без обновления. |
+| 1:45–2:50 | Открыть урок: слева видны все уроки, галочки и общий прогресс. Запустить ролик, перемотать, отметить уроки до конца. В DevTools/Network показать `206` и `Content-Range`. |
+| 2:50–3:35 | Открыть `/my-courses`, показать `3 из 3` и появившийся сертификат. Открыть его публичную ссылку, затем `/verify`, вставить код и показать подтверждённое имя, курс и дату. Затем показать частичный прогресс Aigerim. |
+| 3:35–4:40 | Войти под администратором, открыть `/admin/courses`, изменить описание, открыть уроки курса. Создать черновик, загрузить `sample.mp4`, показать статус размера/формата, заменить или удалить при необходимости. |
+| 4:40–5:35 | Вернуться к каталогу, сохранить курс в избранное, открыть `/favorites`, удалить его. |
+| 5:35–6:35 | Войти студентом и проверить поиск: `keep focus visible during keyboard navigation on a responsive screen`, `persist media files with health checks and delivery automation`, `rank results by embeddings and grounded answers`. Показать результаты по смыслу, хотя запросы не повторяют названия курсов. Рекомендации: `FastAPI и backend`. Вопрос `квантовая акварель на Марсе` должен вернуть фиксированный ответ и пустые источники. |
+| 6:35–7:00 | Кратко показать `docs/ARCHITECTURE.md`, `docs/API.md`, health-check и CI workflow. Из корня проекта запустить `python3 check_all.py`. |
+
+## Резерв
+
+- В каталоге уже есть seed-видео и готовые уроки, поэтому ручная загрузка не обязательна, если соединение замедлилось.
+- Если live AI недоступен или API key отсутствует, остаёмся в mock mode — сценарий поиска и рекомендаций всё равно воспроизводим.
+- Если OpenAI или интернет недоступны, локальный Compose работает в mock mode и показывает seed-ролики из `course-catalog-api/seed/sample.mp4`. Это резерв для приложения и видеоурока, но не запись интерфейса. Скриншоты или короткую видеозапись интерфейса нужно сохранить отдельно перед защитой. Для проверки используйте `python3 check_all.py`: сейчас проходит 140 чёрноящичных проверок.

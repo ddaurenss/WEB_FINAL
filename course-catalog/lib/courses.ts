@@ -5,6 +5,10 @@ export type Course = {
   credits: number;
   isElective: boolean;
   likes: number;
+  level: "beginner" | "intermediate" | "advanced";
+  lessonsCount: number;
+  durationSeconds: number;
+  enrolledCount: number;
 };
 
 export type Enrollment = { id: number; courseId: string; studentName: string };

@@ -1,8 +1,8 @@
 """Dependency-free deterministic hashed bag-of-words vectors for mock AI."""
 import hashlib, math, re
 from models import Course
-DIMENSIONS = 64
-MODEL = "mock-hash-bow-v1"
+DIMENSIONS = 512
+MODEL = "mock-hash-bow-v2"
 def content(course: Course) -> str:
     return f"{course.title}\n{course.description}\n{course.level}"
 def content_hash(course: Course) -> str:

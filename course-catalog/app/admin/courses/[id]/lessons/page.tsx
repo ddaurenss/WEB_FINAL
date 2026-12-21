@@ -5,8 +5,9 @@ import { API_URL } from "@/lib/api";
 import { AdminLessons } from "@/components/AdminLessons";
 type Lesson = { id: number; position: number; title: string; description?: string; durationSeconds: number; isPreview: boolean; hasVideo?: boolean; videoSize?: number | null };
 export default async function AdminLessonPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await verifySession(); if (user.role !== "admin") redirect("/courses");
-  const { id } = await params; const token = await readToken();
+  const { id } = await params;
+  const user = await verifySession(`/admin/courses/${encodeURIComponent(id)}/lessons`); if (user.role !== "admin") redirect("/courses");
+  const token = await readToken();
   const response = await fetch(`${API_URL}/courses/${encodeURIComponent(id)}/lessons`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
   if (response.status === 404) notFound(); if (!response.ok) throw new Error(`API ${response.status}`);
   const lessons = await response.json() as Lesson[];

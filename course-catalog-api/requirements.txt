@@ -5,6 +5,7 @@ alembic==1.20.1
 pydantic-settings==2.15.0
 strawberry-graphql[fastapi]==0.348.0
 pyjwt==2.15.1
-pwdlib[argon2]
+pwdlib[argon2]==0.4.2
 python-multipart==0.0.37
 openai==3.74.1
+httpx==0.28.1

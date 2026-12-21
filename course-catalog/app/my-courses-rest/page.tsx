@@ -3,7 +3,7 @@ import { readToken } from "@/lib/session";
 import { API_URL } from "@/lib/api";
 type Enrollment = { id: number; courseId: string; courseTitle: string };
 export default async function MyCoursesRestPage() {
-  const user = await verifySession();
+  const user = await verifySession("/my-courses-rest");
   if (user.student_id === null) return <p>Для учётной записи администратора нет личных курсов.</p>;
   const token = await readToken();
   const response = await fetch(`${API_URL}/students/${user.student_id}/enrollments`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });

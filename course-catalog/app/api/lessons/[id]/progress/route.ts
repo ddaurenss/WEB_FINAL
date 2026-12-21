@@ -1,7 +1,9 @@
 import { NextRequest } from "next/server";
 import { API_URL } from "@/lib/api";
 import { readToken } from "@/lib/session";
+import { sameOriginFailure } from "@/lib/origin";
 export async function PUT(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const rejected = sameOriginFailure(request); if (rejected) return rejected;
   const token = await readToken();
   if (!token) return Response.json({ error: "Authentication required" }, { status: 401 });
   const { id } = await context.params;

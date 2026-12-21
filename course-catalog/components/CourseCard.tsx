@@ -9,6 +9,9 @@ export type CourseCardProps = { // Card, CardHeader, CardTitle, CardContent и B
   description: string;
   credits: number;
   likes: number;
+  level?: string;
+  lessonsCount?: number;
+  durationSeconds?: number;
 };
 // Добавлен ховер-эффект через
 export default function CourseCard({
@@ -17,6 +20,9 @@ export default function CourseCard({
   description,
   credits,
   likes,
+  level,
+  lessonsCount = 0,
+  durationSeconds = 0,
 }: CourseCardProps) {
   return (
       <Card className="h-full flex flex-col justify-between border border-border ring-0 hover:shadow-md hover:border-red-300 transition duration-200">
@@ -30,6 +36,7 @@ export default function CourseCard({
             {description}
           </p>
           <Link href={`/courses/${id}`} className="font-semibold text-red-700 underline">Подробнее о курсе</Link>
+          <p className="text-xs text-zinc-500">{level ? `${level} · ` : ""}{lessonsCount} видеоуроков · {Math.ceil(durationSeconds / 60)} мин.</p>
           <div className="flex items-center justify-between pt-2 border-t border-border">
             <span className="text-sm font-semibold">{credits} credits</span>
             <Button variant="ghost" size="sm" className="pointer-events-none text-xs">

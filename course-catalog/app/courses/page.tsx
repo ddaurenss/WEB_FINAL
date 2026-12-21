@@ -1,5 +1,5 @@
 import { getCourses } from "@/lib/courses";
-import CourseCard from "@/components/CourseCard";
+import { CourseBrowser } from "@/components/CourseBrowser";
 
 export default async function CoursesPage() {
   const courses = await getCourses();
@@ -14,22 +14,11 @@ export default async function CoursesPage() {
           Course Catalog
         </h1>
         <p className="text-zinc-600">
-          Six courses from FastAPI, sorted by popularity.
+          Учебные программы с видеоуроками, прогрессом и рекомендациями.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-        {courses.map((course) => (
-          <CourseCard
-            key={course.id}
-            id={course.id}
-            title={course.title}
-            description={course.description}
-            credits={course.credits}
-            likes={course.likes}
-          />
-        ))}
-      </div>
+      <CourseBrowser initial={courses} />
     </div>
   );
 }
