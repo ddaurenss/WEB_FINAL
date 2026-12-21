@@ -139,16 +139,24 @@ def ensure_demo_video(db, lesson: Lesson) -> None:
         if current.is_file():
             return
     VIDEO_DIR.mkdir(parents=True, exist_ok=True)
-    key = f"{uuid.uuid4().hex}.mp4"
+    key = (f"seed-{lesson.course_id}-{lesson.position}.mp4" if settings.env == "production"
+           else f"{uuid.uuid4().hex}.mp4")
     destination = VIDEO_DIR / key
     shutil.copyfile(SAMPLE_VIDEO, destination)
     lesson.video_key = key
     lesson.video_type = "mp4"
     lesson.video_size = destination.stat().st_size
+    lesson.video_status = "processing"
+    lesson.video_codec = None
+    lesson.poster_key = None
 
 
 with SessionLocal() as db:
-    if settings.env != "production":
+    seed_catalog = settings.env != "production" or (
+        os.getenv("SEED_CATALOG", "false").casefold() == "true"
+        and db.scalar(select(func.count(Course.id))) == 0
+    )
+    if seed_catalog:
         for course_id, title, description, credits, elective, likes, level in COURSES:
             course = db.get(Course, course_id)
             if course is None:
@@ -156,23 +164,23 @@ with SessionLocal() as db:
                                 is_elective=elective, likes=likes, level=level)
                 db.add(course)
 
-        admin_email = "admin@example.com"
-        admin = db.scalar(select(User).where(User.email == admin_email))
-        if admin is None:
-            db.add(User(email=admin_email, password_hash=password_hash.hash("admin-demo-password"), role="admin"))
-
         students: dict[str, Student] = {}
-        for email, name, password in DEMO_STUDENTS:
-            normalized = email.casefold()
-            student = db.scalar(select(Student).where(Student.email == normalized))
-            if student is None:
-                student = Student(name=name, email=normalized)
-                db.add(student)
-                db.flush()
-            students[normalized] = student
-            user = db.scalar(select(User).where(User.email == normalized))
-            if user is None:
-                db.add(User(email=normalized, password_hash=password_hash.hash(password), role="student", student_id=student.id))
+        if settings.env != "production":
+            admin_email = "admin@example.com"
+            admin = db.scalar(select(User).where(User.email == admin_email))
+            if admin is None:
+                db.add(User(email=admin_email, password_hash=password_hash.hash("admin-demo-password"), role="admin"))
+            for email, name, password in DEMO_STUDENTS:
+                normalized = email.casefold()
+                student = db.scalar(select(Student).where(Student.email == normalized))
+                if student is None:
+                    student = Student(name=name, email=normalized)
+                    db.add(student)
+                    db.flush()
+                students[normalized] = student
+                user = db.scalar(select(User).where(User.email == normalized))
+                if user is None:
+                    db.add(User(email=normalized, password_hash=password_hash.hash(password), role="student", student_id=student.id))
 
         db.flush()
         tag_rows: dict[str, Tag] = {}
@@ -200,29 +208,45 @@ with SessionLocal() as db:
                     ensure_demo_video(db, lesson)
 
         db.flush()
-        for email, course_id in (("aigerim@example.com", "modern-frontend"), ("daniyar@example.com", "backend-fastapi")):
-            student = students[email]
-            enrollment = db.scalar(select(Enrollment).where(Enrollment.student_id == student.id, Enrollment.course_id == course_id))
-            if enrollment is None:
-                db.add(Enrollment(student_id=student.id, course_id=course_id))
-        db.flush()
-        for email, course_id, rating, body in (
-            ("aigerim@example.com", "modern-frontend", 5, "Clear explanations and a useful project walkthrough."),
-            ("daniyar@example.com", "backend-fastapi", 4, "Good API examples and practical validation tips."),
-        ):
-            student = students[email]
-            review = db.scalar(select(Review).where(Review.student_id == student.id, Review.course_id == course_id))
-            if review is None:
-                db.add(Review(student_id=student.id, course_id=course_id, rating=rating, body=body))
-        db.flush()
+        if settings.env != "production":
+            for email, course_id in (("aigerim@example.com", "modern-frontend"), ("daniyar@example.com", "backend-fastapi")):
+                student = students[email]
+                enrollment = db.scalar(select(Enrollment).where(Enrollment.student_id == student.id, Enrollment.course_id == course_id))
+                if enrollment is None:
+                    db.add(Enrollment(student_id=student.id, course_id=course_id))
+            db.flush()
+            for email, course_id, rating, body in (
+                ("aigerim@example.com", "modern-frontend", 5, "Clear explanations and a useful project walkthrough."),
+                ("daniyar@example.com", "backend-fastapi", 4, "Good API examples and practical validation tips."),
+            ):
+                student = students[email]
+                review = db.scalar(select(Review).where(Review.student_id == student.id, Review.course_id == course_id))
+                if review is None:
+                    db.add(Review(student_id=student.id, course_id=course_id, rating=rating, body=body))
+            db.flush()
+            aigerim = students["aigerim@example.com"]
+            first_lesson = db.scalar(select(Lesson).where(Lesson.course_id == "modern-frontend", Lesson.position == 1))
+            if first_lesson is not None:
+                progress = db.get(LessonProgress, (aigerim.id, first_lesson.id))
+                if progress is None:
+                    db.add(LessonProgress(student_id=aigerim.id, lesson_id=first_lesson.id, completed_at=func.now()))
 
-        aigerim = students["aigerim@example.com"]
-        first_lesson = db.scalar(select(Lesson).where(Lesson.course_id == "modern-frontend", Lesson.position == 1))
-        if first_lesson is not None:
-            progress = db.get(LessonProgress, (aigerim.id, first_lesson.id))
-            if progress is None:
-                db.add(LessonProgress(student_id=aigerim.id, lesson_id=first_lesson.id, completed_at=func.now()))
+        db.commit()
 
+    if settings.env == "production" and os.getenv("SEED_CATALOG", "false").casefold() == "true":
+        # Restore bundled sample media after an ephemeral host restarts. Uploaded
+        # videos have random keys and are never replaced by sample media.
+        for lesson in db.scalars(select(Lesson).where(Lesson.video_key.like("seed-%"))):
+            source = VIDEO_DIR / lesson.video_key
+            poster = VIDEO_DIR / lesson.poster_key if lesson.poster_key else None
+            if not source.is_file():
+                source.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(SAMPLE_VIDEO, source)
+                lesson.video_status = "processing"
+                lesson.poster_key = None
+            elif poster is None or not poster.is_file():
+                lesson.video_status = "processing"
+                lesson.poster_key = None
         db.commit()
 
     if settings.env == "production" and db.scalar(select(User.id).where(User.role == "admin")) is None:

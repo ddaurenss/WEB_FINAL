@@ -2,6 +2,8 @@
 
 The repository root contains a Render Blueprint (`render.yaml`) for the Next.js web service, FastAPI service, and PostgreSQL database. All three are configured in Singapore. The API and web services receive their public URLs from Render at deploy time; the web client converts the API URL to `wss://` for live counters.
 
+On an empty database, `SEED_CATALOG=true` adds the sample catalog and bundled video clips. It does not create demo student accounts. Set it to `false` before the first deploy if you want an empty catalog.
+
 ## Deploy
 
 1. In the Render Dashboard, choose **New → Blueprint** and connect `ddaurenss/WEB_FINAL` on branch `main`.

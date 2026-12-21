@@ -28,6 +28,8 @@ services:
         value: "false"
       - key: AI_MODE
         value: mock
+      - key: SEED_CATALOG
+        value: "true"
       - key: ADMIN_EMAIL
         value: admin@example.com
       - key: ADMIN_PASSWORD
