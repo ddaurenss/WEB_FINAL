@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { publicWebSocketUrl } from "@/lib/public-websocket";
 
 const SESSION_COOKIE = "session";
 const REFRESH_COOKIE = "refresh_session";
@@ -18,10 +19,7 @@ function tokenExpired(token: string | undefined): boolean {
 export async function proxy(request: NextRequest) {
   const nonce = btoa(crypto.randomUUID());
   const isDev = process.env.NODE_ENV === "development";
-  const wsUrl = new URL(process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/ws");
-  if (wsUrl.protocol === "https:") wsUrl.protocol = "wss:";
-  if (wsUrl.protocol === "http:") wsUrl.protocol = "ws:";
-  if (wsUrl.pathname === "/") wsUrl.pathname = "/ws";
+  const wsUrl = new URL(publicWebSocketUrl());
   const wsOrigin = wsUrl.origin;
   const csp = [
     "default-src 'self'",

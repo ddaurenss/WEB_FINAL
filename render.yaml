@@ -57,6 +57,11 @@ services:
           name: webfinal-course-api
           type: web
           envVarKey: RENDER_EXTERNAL_URL
+      - key: WS_PUBLIC_URL
+        fromService:
+          name: webfinal-course-api
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
       - key: NEXT_TELEMETRY_DISABLED
         value: "1"
 

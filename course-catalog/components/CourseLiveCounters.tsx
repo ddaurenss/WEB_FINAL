@@ -30,13 +30,9 @@ export function CourseLiveCounters({ courseId, likes: initialLikes, enrolled: in
         const ticketResponse = await fetch("/api/ws/ticket", { method: "POST" });
         if (ticketResponse.status === 401) { setStatus("Войдите, чтобы включить live-обновления"); return; }
         if (!ticketResponse.ok) throw new Error("ticket unavailable");
-        const { ticket } = await ticketResponse.json() as { ticket: string };
+        const { ticket, wsUrl } = await ticketResponse.json() as { ticket: string; wsUrl: string };
         if (stopped) return;
-        const configuredWsUrl = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/ws";
-        const wsBase = new URL(configuredWsUrl);
-        if (wsBase.protocol === "https:") wsBase.protocol = "wss:";
-        if (wsBase.protocol === "http:") wsBase.protocol = "ws:";
-        if (wsBase.pathname === "/") wsBase.pathname = "/ws";
+        const wsBase = new URL(wsUrl);
         socket = new WebSocket(`${wsBase.toString()}?ticket=${encodeURIComponent(ticket)}`);
         socket.onopen = () => {
           setStatus("обновляется в реальном времени");
