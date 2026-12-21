@@ -1,0 +1,7 @@
+import { API_URL } from "@/lib/api";
+import { readToken } from "@/lib/session";
+export async function POST(request: Request) {
+  const token = await readToken(); if (!token) return Response.json({ detail: "Authentication required" }, { status: 401 });
+  const upstream = await fetch(`${API_URL}/ai/ask`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: await request.text(), cache: "no-store" });
+  return new Response(upstream.body, { status: upstream.status, headers: { "Content-Type": upstream.headers.get("content-type") ?? "application/json" } });
+}

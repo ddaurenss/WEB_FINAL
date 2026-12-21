@@ -1,0 +1,216 @@
+PostgreSQL 18.6: lab6-postgres; isolated database: lab6_verify_20261104; role: catalog_app
+
+=== schema.sql (exit 0) ===
+DROP TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+
+=== seed.sql (exit 0) ===
+BEGIN
+INSERT 0 6
+INSERT 0 3
+INSERT 0 6
+COMMIT
+
+=== queries.sql (exit 0) ===
+       id        |              title               | credits | likes 
+-----------------+----------------------------------+---------+-------
+ modern-frontend | Modern Frontend: React & Next.js |       5 |    24
+ web-security    | Web Security Essentials          |       4 |    21
+ backend-fastapi | Backend Foundations: FastAPI     |       5 |    19
+(3 rows)
+
+          id          |              title               | credits | likes 
+----------------------+----------------------------------+---------+-------
+ databases-postgresql | Relational Databases: PostgreSQL |       5 |    15
+(1 row)
+
+     id     |            title            | credits | is_elective | likes 
+------------+-----------------------------+---------+-------------+-------
+ api-design | API Design: REST vs GraphQL |       4 | t           |    11
+(1 row)
+
+ id | title | credits | is_elective | likes 
+----+-------+---------+-------------+-------
+(0 rows)
+
+BEGIN
+     id     | likes 
+------------+-------
+ api-design |    12
+(1 row)
+
+UPDATE 1
+ id | likes 
+----+-------
+(0 rows)
+
+UPDATE 0
+ROLLBACK
+BEGIN
+ id |  course_id   | student_id 
+----+--------------+------------
+  7 | web-security |          3
+(1 row)
+
+INSERT 0 1
+ROLLBACK
+ id |     student      |              course              
+----+------------------+----------------------------------
+  1 | Aigerim Sadykova | Modern Frontend: React & Next.js
+  2 | Aigerim Sadykova | AI/LLM Integration
+  3 | Daniyar Bekov    | Modern Frontend: React & Next.js
+  4 | Daniyar Bekov    | Backend Foundations: FastAPI
+  5 | Daniyar Bekov    | AI/LLM Integration
+  6 | Asel Omarova     | AI/LLM Integration
+(6 rows)
+
+          id          | enrolled 
+----------------------+----------
+ ai-integration       |        3
+ modern-frontend      |        2
+ backend-fastapi      |        1
+ api-design           |        0
+ databases-postgresql |        0
+ web-security         |        0
+(6 rows)
+
+          id          
+----------------------
+ api-design
+ databases-postgresql
+ web-security
+(3 rows)
+
+       name       | courses 
+------------------+---------
+ Daniyar Bekov    |       3
+ Aigerim Sadykova |       2
+(2 rows)
+
+
+=== verify.sql (exit 0) ===
+BEGIN
+DO
+ROLLBACK
+NOTICE:  PASS: seed counts, elective filter, empty courses, constraints, cascade and likes
+ courses | students | enrollments 
+---------+----------+-------------
+       6 |        3 |           6
+(1 row)
+
+
+=== experiments/constraints.sql (exit 0) ===
+ERROR:  23502: null value in column "title" of relation "courses" violates not-null constraint
+DETAIL:  Failing row contains (x-test, null, Test, 3, f, 0).
+SCHEMA NAME:  public
+TABLE NAME:  courses
+COLUMN NAME:  title
+LOCATION:  ReportNotNullViolationError, execMain.c:2213
+ERROR:  23514: new row for relation "courses" violates check constraint "courses_credits_check"
+DETAIL:  Failing row contains (x-test, Test, Test, 0, f, 0).
+SCHEMA NAME:  public
+TABLE NAME:  courses
+CONSTRAINT NAME:  courses_credits_check
+LOCATION:  ExecConstraints, execMain.c:2076
+ERROR:  23514: new row for relation "courses" violates check constraint "courses_likes_check"
+DETAIL:  Failing row contains (api-design, API Design: REST vs GraphQL, Comparing REST and GraphQL in one hands-on project., 4, t, -1).
+SCHEMA NAME:  public
+TABLE NAME:  courses
+CONSTRAINT NAME:  courses_likes_check
+LOCATION:  ExecConstraints, execMain.c:2076
+ERROR:  23514: new row for relation "students" violates check constraint "students_name_check"
+DETAIL:  Failing row contains (6, A, a@example.com).
+SCHEMA NAME:  public
+TABLE NAME:  students
+CONSTRAINT NAME:  students_name_check
+LOCATION:  ExecConstraints, execMain.c:2076
+ERROR:  23505: duplicate key value violates unique constraint "students_email_key"
+DETAIL:  Key (email)=(aigerim@example.com) already exists.
+SCHEMA NAME:  public
+TABLE NAME:  students
+CONSTRAINT NAME:  students_email_key
+LOCATION:  _bt_check_unique, nbtinsert.c:666
+ERROR:  23505: duplicate key value violates unique constraint "courses_pkey"
+DETAIL:  Key (id)=(api-design) already exists.
+SCHEMA NAME:  public
+TABLE NAME:  courses
+CONSTRAINT NAME:  courses_pkey
+LOCATION:  _bt_check_unique, nbtinsert.c:666
+ERROR:  23505: duplicate key value violates unique constraint "enrollments_course_id_student_id_key"
+DETAIL:  Key (course_id, student_id)=(modern-frontend, 1) already exists.
+SCHEMA NAME:  public
+TABLE NAME:  enrollments
+CONSTRAINT NAME:  enrollments_course_id_student_id_key
+LOCATION:  _bt_check_unique, nbtinsert.c:666
+ERROR:  23503: insert or update on table "enrollments" violates foreign key constraint "enrollments_course_id_fkey"
+DETAIL:  Key (course_id)=(no-such-course) is not present in table "courses".
+SCHEMA NAME:  public
+TABLE NAME:  enrollments
+CONSTRAINT NAME:  enrollments_course_id_fkey
+LOCATION:  ri_ReportViolation, ri_triggers.c:2772
+ERROR:  23503: insert or update on table "enrollments" violates foreign key constraint "enrollments_student_id_fkey"
+DETAIL:  Key (student_id)=(999) is not present in table "students".
+SCHEMA NAME:  public
+TABLE NAME:  enrollments
+CONSTRAINT NAME:  enrollments_student_id_fkey
+LOCATION:  ri_ReportViolation, ri_triggers.c:2772
+ERROR:  23001: update or delete on table "courses" violates RESTRICT setting of foreign key constraint "enrollments_course_id_fkey" on table "enrollments"
+DETAIL:  Key (id)=(modern-frontend) is referenced from table "enrollments".
+SCHEMA NAME:  public
+TABLE NAME:  enrollments
+CONSTRAINT NAME:  enrollments_course_id_fkey
+LOCATION:  ri_ReportViolation, ri_triggers.c:2785
+BEGIN
+ before_delete 
+---------------
+             6
+(1 row)
+
+DELETE 1
+ after_cascade 
+---------------
+             3
+(1 row)
+
+ROLLBACK
+ after_rollback 
+----------------
+              6
+(1 row)
+
+ERROR:  428C9: cannot insert a non-DEFAULT value into column "id"
+DETAIL:  Column "id" is an identity column defined as GENERATED ALWAYS.
+HINT:  Use OVERRIDING SYSTEM VALUE to override.
+LOCATION:  rewriteTargetListIU, rewriteHandler.c:942
+
+=== experiments/transaction.sql (exit 0) ===
+BEGIN
+INSERT 0 1
+ERROR:  23503: insert or update on table "enrollments" violates foreign key constraint "enrollments_course_id_fkey"
+DETAIL:  Key (course_id)=(no-such-course) is not present in table "courses".
+SCHEMA NAME:  public
+TABLE NAME:  enrollments
+CONSTRAINT NAME:  enrollments_course_id_fkey
+LOCATION:  ri_ReportViolation, ri_triggers.c:2772
+ERROR:  25P02: current transaction is aborted, commands ignored until end of transaction block
+LOCATION:  exec_simple_query, postgres.c:1136
+ROLLBACK
+ after_rollback 
+----------------
+              0
+(1 row)
+
+
+=== verify.sql (exit 0) ===
+BEGIN
+DO
+NOTICE:  PASS: seed counts, elective filter, empty courses, constraints, cascade and likes
+ROLLBACK
+ courses | students | enrollments 
+---------+----------+-------------
+       6 |        3 |           6
+(1 row)
+

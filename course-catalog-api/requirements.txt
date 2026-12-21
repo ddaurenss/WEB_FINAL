@@ -1,0 +1,10 @@
+fastapi[standard]==0.143.0
+sqlalchemy==2.1.8
+psycopg[binary]==3.3.8
+alembic==1.20.1
+pydantic-settings==2.15.0
+strawberry-graphql[fastapi]==0.348.0
+pyjwt==2.15.1
+pwdlib[argon2]
+python-multipart==0.0.37
+openai==3.74.1
