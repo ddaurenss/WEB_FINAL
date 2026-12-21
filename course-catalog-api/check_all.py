@@ -1,12 +1,14 @@
 """Repeatable black-box checks for the running Compose stack."""
 
+from __future__ import annotations
+
 import asyncio
 import json
 import os
-import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 
 import httpx
 import websockets
@@ -15,6 +17,7 @@ BASE = os.getenv("API_URL", "http://localhost:8000")
 WEB = os.getenv("WEB_URL", "http://localhost:3000")
 WS = os.getenv("WS_URL", BASE.replace("http://", "ws://").replace("https://", "wss://") + "/ws")
 MAX_VIDEO_MB = int(os.getenv("MAX_VIDEO_MB", "50"))
+WS_ORIGIN = os.getenv("WS_ORIGIN", "http://localhost:3000")
 checks: list[tuple[str, bool]] = []
 
 
@@ -25,26 +28,9 @@ def check(name: str, condition: object) -> None:
 
 
 def make_video(container: str) -> bytes:
-    extension = "mp4" if container == "mp4" else "webm"
-    path = f"/tmp/course-catalog-check-{uuid.uuid4().hex}.{extension}"
-    encoder = ["-c:v", "mpeg4", "-q:v", "7", "-movflags", "+faststart"] if container == "mp4" else [
-        "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "100k",
-    ]
-    try:
-        result = subprocess.run(
-            ["ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-             "color=c=blue:s=320x180:r=10", "-t", "12", "-an", *encoder, path],
-            check=False, capture_output=True, text=True, timeout=30,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"Unable to create {container} fixture: {result.stderr[-500:]}")
-        with open(path, "rb") as stream:
-            return stream.read()
-    finally:
-        try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
+    # Small, valid fixtures keep the host runner dependent only on httpx/websockets.
+    name = {"mp4": "check.mp4", "webm": "check.webm"}[container]
+    return (Path(__file__).resolve().parent / "seed" / name).read_bytes()
 
 
 def wait_until_video_ready(client: httpx.Client, lesson_id: int, admin_headers: dict[str, str]) -> dict:
@@ -69,13 +55,13 @@ def test_websockets(client: httpx.Client, student_headers: dict[str, str]) -> tu
         uri = f"{WS}?ticket={ticket}"
         valid_ping = False
         try:
-            async with websockets.connect(uri, origin="http://localhost:3000", open_timeout=5) as socket:
+            async with websockets.connect(uri, origin=WS_ORIGIN, open_timeout=5) as socket:
                 await socket.send('{"type":"ping"}')
                 valid_ping = await socket.recv() == '{"type":"pong"}'
         except (TimeoutError, OSError, websockets.exceptions.WebSocketException):
             pass
         try:
-            async with websockets.connect(uri, origin="http://localhost:3000", open_timeout=5):
+            async with websockets.connect(uri, origin=WS_ORIGIN, open_timeout=5):
                 replay_rejected = False
         except (TimeoutError, OSError, websockets.exceptions.WebSocketException):
             replay_rejected = True
@@ -98,7 +84,7 @@ def test_websockets(client: httpx.Client, student_headers: dict[str, str]) -> tu
             try:
                 async with websockets.connect(
                     f"{WS}?ticket={ticket_response.json()['ticket']}",
-                    origin="http://localhost:3000", open_timeout=5,
+                    origin=WS_ORIGIN, open_timeout=5,
                 ) as socket:
                     await socket.send(payload)
                     await socket.recv()
@@ -123,7 +109,7 @@ def test_websockets(client: httpx.Client, student_headers: dict[str, str]) -> tu
                         break
                     sockets.append(await websockets.connect(
                         f"{WS}?ticket={ticket_response.json()['ticket']}",
-                        origin="http://localhost:3000", open_timeout=5,
+                        origin=WS_ORIGIN, open_timeout=5,
                     ))
                 extra_ticket = await async_client.post("/ws/ticket")
                 sixth_rejected = extra_ticket.status_code == 200
@@ -131,7 +117,7 @@ def test_websockets(client: httpx.Client, student_headers: dict[str, str]) -> tu
                     try:
                         extra_socket = await websockets.connect(
                             f"{WS}?ticket={extra_ticket.json()['ticket']}",
-                            origin="http://localhost:3000", open_timeout=5,
+                            origin=WS_ORIGIN, open_timeout=5,
                         )
                         await extra_socket.close()
                         sixth_rejected = False
@@ -168,7 +154,6 @@ PUBLIC = {
     ("GET", "/certificates/{code}/pdf"),
     ("POST", "/auth/login"),
     ("POST", "/auth/register"),
-    ("POST", "/auth/refresh"),
     ("POST", "/auth/logout"),
 }
 
@@ -224,7 +209,7 @@ def test_realtime_course_events(client: httpx.Client, student_headers: dict[str,
     async def run() -> tuple[bool, bool]:
         events = []
         async with (websockets.connect(f"{WS}?ticket={ticket_response.json()['ticket']}",
-                                       origin="http://localhost:3000", open_timeout=5) as socket,
+                                       origin=WS_ORIGIN, open_timeout=5) as socket,
                     httpx.AsyncClient(base_url=BASE, timeout=15) as api):
                 like = await api.post("/graphql", json={
                     "query": f'mutation {{ likeCourse(id: "{course_id}") {{ course {{ id likes }} userErrors {{ code }} }} }}',
@@ -304,9 +289,9 @@ try:
         check("public enrollment counters load", client.get("/stats/courses").status_code == 200)
 
         cors = client.options("/courses", headers={
-            "Origin": "http://localhost:3000", "Access-Control-Request-Method": "GET",
+            "Origin": WS_ORIGIN, "Access-Control-Request-Method": "GET",
         })
-        check("CORS accepts only the configured frontend", cors.headers.get("access-control-allow-origin") == "http://localhost:3000")
+        check("CORS accepts only the configured frontend", cors.headers.get("access-control-allow-origin") == WS_ORIGIN)
         bad_cors = client.options("/courses", headers={
             "Origin": "http://evil.example", "Access-Control-Request-Method": "GET",
         })
@@ -392,13 +377,10 @@ try:
             })
             session_data = session_registration.json() if session_registration.status_code == 201 else {}
             old_session_headers = {"Authorization": f"Bearer {session_data.get('access_token', '')}"}
-            refreshed = client.post("/auth/refresh", json={"refresh_token": session_data.get("refresh_token", "")})
-            refreshed_data = refreshed.json() if refreshed.status_code == 200 else {}
-            fresh_session_headers = {"Authorization": f"Bearer {refreshed_data.get('access_token', '')}"}
-            check("refresh token renews an active access token", session_registration.status_code == 201 and refreshed.status_code == 200 and client.get("/me", headers=fresh_session_headers).status_code == 200)
+            check("access token has a short lifetime", session_data.get("expires_in") == 900)
             signed_out = client.post("/auth/logout", json={"refresh_token": session_data.get("refresh_token", "")})
-            check("logout revokes old and refreshed access tokens", signed_out.status_code == 204 and client.get("/me", headers=old_session_headers).status_code == 401 and client.get("/me", headers=fresh_session_headers).status_code == 401)
-            check("revoked refresh token cannot be reused", client.post("/auth/refresh", json={"refresh_token": session_data.get("refresh_token", "")}).status_code == 401)
+            check("logout revokes the access token", signed_out.status_code == 204 and client.get("/me", headers=old_session_headers).status_code == 401)
+
 
         student_login = client.post("/auth/login", data={"username": "aigerim@example.com", "password": "aigerim-demo-pass"})
         admin_login = client.post("/auth/login", data={"username": "admin@example.com", "password": "admin-demo-password"})
@@ -479,6 +461,12 @@ try:
             check("duplicate course ID conflicts", client.post("/courses", json=course_data, headers=admin_headers).status_code == 409)
             edited_course = client.put(f"/courses/{course_id}", json={"title": "Updated Smoke Course"}, headers=admin_headers)
             check("admin updates a course", edited_course.status_code == 200 and edited_course.json().get("title") == "Updated Smoke Course")
+            needle = f"semanticneedle{suffix}"
+            changed = client.put(f"/courses/{course_id}", json={"description": needle}, headers=admin_headers)
+            search_changed = client.get("/search", params={"q": needle}, headers=admin_headers)
+            check("updated course is indexed for semantic search", changed.status_code == 200
+                  and search_changed.status_code == 200
+                  and any(item.get("courseId") == course_id for item in search_changed.json().get("results", [])))
             tag_slug = f"check-{suffix}"
             denied_tag = client.post("/tags", json={"slug": tag_slug, "name": "Check topic"}, headers=student_headers)
             tag = client.post("/tags", json={"slug": tag_slug, "name": "Check topic"}, headers=admin_headers)
@@ -511,7 +499,7 @@ try:
                   and unrecorded_progress.json().get("nextLessonId") is None)
 
             similar = client.get(f"/courses/{course_id}/similar", params={"limit": 4})
-            check("similar course results exclude the source", similar.status_code == 200 and all(item["courseId"] != course_id for item in similar.json()))
+            check("similar course results exclude the source", similar.status_code == 200 and len(similar.json()) > 0 and all(item["courseId"] != course_id for item in similar.json()))
             favorite = client.post(f"/favorites/{course_id}", headers=student_headers)
             check("student adds a favorite", favorite.status_code == 201)
             check("duplicate favorite conflicts", client.post(f"/favorites/{course_id}", headers=student_headers).status_code == 409)
@@ -609,6 +597,22 @@ try:
                     })
                     check("WebM video supports partial Range", video_range.status_code == 206 and len(video_range.content) == 10 and video_range.headers.get("content-type") == "video/webm")
                     check("video is private and no-store", "no-store" in video_range.headers.get("cache-control", "") and video_range.headers.get("accept-ranges") == "bytes")
+                    open_range = client.get(f"/lessons/{lesson_id}/video", headers={
+                        **student_headers, "Range": "bytes=10-",
+                    })
+                    suffix_range = client.get(f"/lessons/{lesson_id}/video", headers={
+                        **student_headers, "Range": "bytes=-10",
+                    })
+                    clipped_range = client.get(f"/lessons/{lesson_id}/video", headers={
+                        **student_headers, "Range": "bytes=0-999999999",
+                    })
+                    empty_range = client.get(f"/lessons/{lesson_id}/video", headers={
+                        **student_headers, "Range": "bytes=-0",
+                    })
+                    check("open video Range returns remaining bytes", open_range.status_code == 206 and open_range.content == valid_webm[10:])
+                    check("suffix video Range returns final bytes", suffix_range.status_code == 206 and suffix_range.content == valid_webm[-10:])
+                    check("oversized Range end is clipped to file size", clipped_range.status_code == 206 and clipped_range.content == valid_webm)
+                    check("empty suffix Range returns 416", empty_range.status_code == 416)
                     invalid_range = client.get(f"/lessons/{lesson_id}/video", headers={
                         **student_headers, "Range": "bytes=999999999-",
                     })
@@ -624,8 +628,10 @@ try:
                     check("course rating and public review are included in the catalog", review_list.status_code == 200 and len(review_list.json()) == 1 and review_course.json().get("ratingCount") == 1 and review_course.json().get("ratingAverage") == 5)
                     review_id = review_saved.json().get("id") if review_saved.status_code == 200 else -1
                     hidden_review = client.patch(f"/reviews/{review_id}/visibility", params={"is_hidden": "true"}, headers=admin_headers)
+                    edited_hidden = client.put(f"/courses/{course_id}/reviews/me", json={"rating": 5, "body": "Updated course review."}, headers=student_headers)
                     moderated_list = client.get(f"/courses/{course_id}/reviews")
                     shown_review = client.patch(f"/reviews/{review_id}/visibility", params={"is_hidden": "false"}, headers=admin_headers)
+                    check("editing a hidden review cannot bypass moderation", edited_hidden.status_code == 200 and edited_hidden.json().get("isHidden") is True)
                     check("admin can hide and restore a course review", hidden_review.status_code == 200 and hidden_review.json().get("isHidden") is True and moderated_list.status_code == 200 and moderated_list.json() == [] and shown_review.status_code == 200 and shown_review.json().get("isHidden") is False)
                     progress = client.put(f"/lessons/{lesson_id}/progress", json={"completed": True}, headers=student_headers)
                     check("student marks lesson complete", progress.status_code == 200 and progress.json().get("completed") is True)
@@ -763,5 +769,5 @@ except httpx.HTTPError as exc:
     sys.exit(1)
 
 passed = sum(result for _, result in checks)
-print(f"{passed} of {len(checks)} checks passed")
+print(f"{passed} of {len(checks)} as expected")
 sys.exit(0 if passed == len(checks) and len(checks) >= 50 else 1)

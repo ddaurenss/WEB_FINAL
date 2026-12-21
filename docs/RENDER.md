@@ -12,6 +12,10 @@ On an empty database, `SEED_CATALOG=true` adds the sample catalog and bundled vi
 
 ## Free plan limits
 
-The Blueprint uses free plans to avoid starting a paid service. Free web services can sleep after inactivity, and the free PostgreSQL database expires after 30 days. Free web services have no persistent disk, so videos uploaded by an administrator can disappear when the API service restarts or redeploys. Seed videos are copied from the application image on API startup. For durable uploads and a long-lived database, upgrade the database and API service and attach a persistent disk to the API before using it as a long-term public site.
+The Blueprint uses free plans. Free web services can sleep after inactivity. With MEDIA_STORAGE=database, uploaded videos and posters are stored in PostgreSQL in 1 MiB chunks. Range requests read the requested chunks. The local Compose default remains filesystem storage.
+
+Free Render Postgres has a 1 GB limit and expires 30 days after creation. Render does not back up free databases. Export a backup before expiry and keep it outside Render. Restoring it requires a new, empty database. See [Render free limits](https://render.com/docs/free) and [backup guidance](https://render.com/docs/postgresql-backups).
+
+If the existing service is managed outside the Blueprint, set MEDIA_STORAGE=database in the API environment before deploying. Previously uploaded files that existed only on an ephemeral filesystem cannot be recovered after that filesystem is lost.
 
 No production secrets belong in this repository. Render generates `SECRET_KEY` and `ADMIN_PASSWORD` during Blueprint setup.

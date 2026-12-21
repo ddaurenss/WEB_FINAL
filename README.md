@@ -4,9 +4,9 @@
 
 [![CI](https://github.com/ddaurenss/WEB_FINAL/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ddaurenss/WEB_FINAL/actions/workflows/ci.yml)
 
-Последняя локальная проверка: 202/202 smoke-проверки два раза подряд. Локальные изменения и результаты не отправлялись в GitHub и не проверялись CI.
+Публичный сайт доступен по адресу [webfinal-course-web.onrender.com](https://webfinal-course-web.onrender.com/). API: [health](https://webfinal-course-api.onrender.com/health).
 
-**Публичный HTTPS (DEP-05): пока не настроен.** Инструкция для Windows, DuckDNS и Caddy: [docs/WINDOWS_PUBLIC_HTTPS.md](docs/WINDOWS_PUBLIC_HTTPS.md).
+На Render загрузки хранятся частями в PostgreSQL и переживают перезапуск API. Бесплатная БД ограничена 1 ГБ и истекает через 30 дней. Сохраните резервную копию до истечения срока. Подробности находятся в [инструкции Render](docs/RENDER.md).
 
 **Render:** Blueprint для публикации сайта, API и PostgreSQL: [render.yaml](render.yaml), порядок настройки и ограничения бесплатного плана: [docs/RENDER.md](docs/RENDER.md).
 
@@ -14,15 +14,17 @@
 
 Требуется Docker Desktop с работающим Docker Engine. На macOS/Linux выполните из корня репозитория:
 
+    git clone https://github.com/ddaurenss/WEB_FINAL.git && cd WEB_FINAL
     cp .env.example .env
     docker compose up --build --wait
-    python3 check_all.py
 
 В PowerShell команды эквивалентны:
 
+    git clone https://github.com/ddaurenss/WEB_FINAL.git; Set-Location WEB_FINAL
     Copy-Item .env.example .env
     docker compose up --build --wait
-    python check_all.py
+
+Для проверки установите `httpx` и `websockets`, затем выполните `python3 check_all.py` (Windows: `python check_all.py`). Скрипт обращается к localhost:8000 и localhost:3000, адреса можно задать через API_URL и WEB_URL.
 
 После старта:
 
@@ -53,7 +55,7 @@
 
 - Каталог: фильтры по уровню, факультативности и темам, быстрый текстовый фильтр, сортировка, страницы и X-Total-Count.
 - Курсы и уроки: CRUD для администратора, потоковая загрузка и замена MP4/WebM.
-- Безопасность: короткий JWT в httpOnly cookie, обновление через refresh-сессию, отзыв при выходе, same-origin BFF, проверка ролей и владельцев в API.
+- Безопасность: JWT на 15 минут в httpOnly cookie, повторный вход после истечения, отзыв сессии при выходе, same-origin BFF, проверка ролей и владельцев в API.
 - Видео: проверка сигнатуры и лимита, обработка кодека/длительности, JPEG-постер, приватная выдача с HTTP Range и сохранение позиции просмотра.
 - Учёба: запись и отмена, отзывы и оценки, прогресс уроков, боковое оглавление, AI-помощник по WebVTT и цитаты с переходом к таймкоду.
 - Сертификаты: проверка публичным кодом, скачивание PDF, администраторский реестр и отзыв.
@@ -72,6 +74,8 @@
 
 ## Production и HTTPS
 
-Не публикуйте локальные демо-учётные данные. Для production нужны уникальные секреты, ENV=production, точный FRONTEND_ORIGIN, выключенная introspection, постоянные тома БД/видео и HTTPS reverse proxy. Windows self-hosting подготовлен отдельными файлами, но публичный домен ещё не зарегистрирован и маршрутизатор не настроен.
+Не публикуйте локальные демо-учётные данные. Для production нужны уникальные секреты, ENV=production, точный FRONTEND_ORIGIN, выключенная introspection, сохраняемая БД и HTTPS reverse proxy. Для самостоятельного Windows-развёртывания предусмотрена [инструкция](docs/WINDOWS_PUBLIC_HTTPS.md). Текущая публикация Render имеет ограничения бесплатного плана.
 
 Подробнее: [предложение](docs/PROPOSAL.md), [архитектура](docs/ARCHITECTURE.md), [API](docs/API.md), [план демонстрации](docs/DEMO.md), [проверка требований](docs/REQUIREMENTS.md), [команда](docs/TEAM.md).
+
+Результаты доработки 36 пунктов находятся в [REMEDIATION.md](docs/REMEDIATION.md), результаты проверок в [VERIFICATION.md](docs/VERIFICATION.md).

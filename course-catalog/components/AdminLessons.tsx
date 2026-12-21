@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { FieldMessage } from "@/components/FieldMessage";
+import { fieldAccessibility, readFormProblem, type FormErrors } from "@/lib/form-problem";
 
 type Lesson = {
   id: number;
@@ -33,9 +35,22 @@ function videoStatus(lesson: Lesson) {
   return "Черновик · видео не загружено";
 }
 
+function durationFrom(form: FormData): number {
+  return Number(form.get("durationMinutes") ?? 0) * 60 + Number(form.get("durationRemainder") ?? 0);
+}
+
+function DurationFields({ seconds = 300, fields, prefix }: { seconds?: number; fields: FormErrors; prefix: string }) {
+  return <fieldset className="grid grid-cols-2 gap-2">
+    <legend className="text-sm font-medium">Длительность</legend>
+    <label>Минуты<input name="durationMinutes" type="number" min="0" max="360" defaultValue={Math.floor(seconds / 60)} required {...fieldAccessibility("durationSeconds", fields, prefix)} className="mt-1 w-full rounded border p-2" /><FieldMessage name="durationSeconds" fields={fields} prefix={prefix} /></label>
+    <label>Секунды<input name="durationRemainder" type="number" min="0" max="59" defaultValue={seconds % 60} required className="mt-1 w-full rounded border p-2" /></label>
+  </fieldset>;
+}
+
 export function AdminLessons({ courseId, initial }: { courseId: string; initial: Lesson[] }) {
   const [lessons, setLessons] = useState(initial);
   const [error, setError] = useState("");
+  const [formFields, setFormFields] = useState<Record<string, FormErrors>>({});
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState<number | null>(null);
@@ -44,23 +59,34 @@ export function AdminLessons({ courseId, initial }: { courseId: string; initial:
   const [transcriptBusy, setTranscriptBusy] = useState<number | null>(null);
   const router = useRouter();
 
-  async function create(formData: FormData) {
+  async function handleFormError(response: Response, prefix: string) {
+    const problem = await readFormProblem(response);
+    if (problem.fields.durationSeconds) problem.fields.durationSeconds = "Проверьте длительность урока";
+    if (response.status === 409) problem.fields.position = "Эта позиция уже занята";
+    setFormFields((current) => ({ ...current, [prefix]: problem.fields }));
+    if (!Object.keys(problem.fields).length) setError(problem.message);
+  }
+
+  async function create(formData: FormData, form: HTMLFormElement) {
     setBusy(true); setError(""); setNotice("");
+    setFormFields((current) => ({ ...current, create: {} }));
     const position = String(formData.get("position") ?? "").trim();
     const payload = {
       ...(position ? { position: Number(position) } : {}),
       title: String(formData.get("title") ?? "").trim(),
       description: String(formData.get("description") ?? "").trim(),
-      durationSeconds: Number(formData.get("durationSeconds")),
+      durationSeconds: durationFrom(formData),
       isPreview: formData.get("isPreview") === "on",
     };
+    if (payload.durationSeconds < 1 || payload.durationSeconds > 21600) { setFormFields((current) => ({ ...current, create: { durationSeconds: "Укажите длительность от 1 секунды до 6 часов." } })); setBusy(false); return; }
     try {
       const response = await fetch(`/api/admin/courses/${encodeURIComponent(courseId)}/lessons`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      if (!response.ok) throw new Error(await messageFrom(response));
+      if (!response.ok) { await handleFormError(response, "create"); return; }
       const created = await response.json() as Lesson;
       const createdLesson: Lesson = { ...created, ...payload, hasVideo: false, videoStatus: "draft" };
       setLessons((current) => [...current, createdLesson].sort((a, b) => a.position - b.position));
       setNotice("Урок создан. Загрузите видео, чтобы опубликовать его в каталоге.");
+      form.reset();
       router.refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось создать урок"); }
     finally { setBusy(false); }
@@ -68,20 +94,34 @@ export function AdminLessons({ courseId, initial }: { courseId: string; initial:
 
   async function save(lessonId: number, formData: FormData) {
     setBusy(true); setError(""); setNotice("");
+    const prefix = `lesson-${lessonId}`;
+    setFormFields((current) => ({ ...current, [prefix]: {} }));
     const payload = {
       position: Number(formData.get("position")),
       title: String(formData.get("title") ?? "").trim(),
       description: String(formData.get("description") ?? "").trim(),
-      durationSeconds: Number(formData.get("durationSeconds")),
+      durationSeconds: durationFrom(formData),
       isPreview: formData.get("isPreview") === "on",
     };
+    if (payload.durationSeconds < 1 || payload.durationSeconds > 21600) { setFormFields((current) => ({ ...current, [prefix]: { durationSeconds: "Укажите длительность от 1 секунды до 6 часов." } })); setBusy(false); return; }
     try {
       const response = await fetch(`/api/admin/lessons/${lessonId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      if (!response.ok) throw new Error(await messageFrom(response));
+      if (!response.ok) { await handleFormError(response, prefix); return; }
       setLessons((current) => current.map((item) => item.id === lessonId ? { ...item, ...payload } : item).sort((a, b) => a.position - b.position));
       setNotice("Изменения урока сохранены.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось сохранить урок"); }
     finally { setBusy(false); }
+  }
+
+  function submitCreate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    void create(new FormData(form), form);
+  }
+
+  function submitLesson(event: FormEvent<HTMLFormElement>, lessonId: number) {
+    event.preventDefault();
+    void save(lessonId, new FormData(event.currentTarget));
   }
 
   async function upload(lessonId: number, formData: FormData) {
@@ -174,12 +214,12 @@ export function AdminLessons({ courseId, initial }: { courseId: string; initial:
   }
 
   return <div className="space-y-5">
-    <form action={create} className="grid gap-3 rounded-xl border bg-white p-5 sm:grid-cols-2">
+    <form onSubmit={submitCreate} className="grid gap-3 rounded-xl border bg-white p-5 sm:grid-cols-2">
       <h2 className="font-bold sm:col-span-2">Добавить урок</h2>
-      <label>Позиция <span className="text-zinc-500">(необязательно)</span><input name="position" type="number" min="1" max="10000" placeholder={String(lessons.length + 1)} className="mt-1 w-full rounded border p-2" /></label>
-      <label>Название<input name="title" minLength={3} maxLength={120} required className="mt-1 w-full rounded border p-2" /></label>
-      <label className="sm:col-span-2">Описание<textarea name="description" maxLength={2000} className="mt-1 w-full rounded border p-2" /></label>
-      <label>Длительность, секунд<input name="durationSeconds" type="number" min="1" max="21600" defaultValue="300" required className="mt-1 w-full rounded border p-2" /></label>
+      <label>Позиция <span className="text-zinc-500">(необязательно)</span><input name="position" {...fieldAccessibility("position", formFields.create ?? {}, "create-lesson")} type="number" min="1" max="10000" placeholder={String(lessons.length + 1)} className="mt-1 w-full rounded border p-2" /><FieldMessage name="position" fields={formFields.create ?? {}} prefix="create-lesson" /></label>
+      <label>Название<input name="title" {...fieldAccessibility("title", formFields.create ?? {}, "create-lesson")} minLength={3} maxLength={120} required className="mt-1 w-full rounded border p-2" /><FieldMessage name="title" fields={formFields.create ?? {}} prefix="create-lesson" /></label>
+      <label className="sm:col-span-2">Описание<textarea name="description" {...fieldAccessibility("description", formFields.create ?? {}, "create-lesson")} maxLength={2000} className="mt-1 w-full rounded border p-2" /><FieldMessage name="description" fields={formFields.create ?? {}} prefix="create-lesson" /></label>
+      <DurationFields fields={formFields.create ?? {}} prefix="create-lesson" />
       <label className="flex items-center gap-2 self-end"><input type="checkbox" name="isPreview" /> Превью для вошедших гостей</label>
       <button type="submit" disabled={busy || uploading !== null} className="rounded bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy ? "Сохраняем…" : "Создать урок"}</button>
     </form>
@@ -188,11 +228,11 @@ export function AdminLessons({ courseId, initial }: { courseId: string; initial:
     {lessons.length ? <ol className="space-y-3">
       {lessons.map((lesson) => <li key={lesson.id} className="rounded-xl border bg-white p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold">{lesson.position}. {lesson.title}</h3><span className={`text-sm ${lesson.videoStatus === "failed" ? "text-red-700" : "text-zinc-500"}`}>{videoStatus(lesson)}{lesson.isPreview && " · превью"}</span></div>
-        <form action={(formData) => save(lesson.id, formData)} className="grid gap-3 sm:grid-cols-2">
-          <label>Позиция<input name="position" type="number" min="1" max="10000" defaultValue={lesson.position} required className="mt-1 w-full rounded border p-2" /></label>
-          <label>Название<input name="title" minLength={3} maxLength={120} defaultValue={lesson.title} required className="mt-1 w-full rounded border p-2" /></label>
-          <label className="sm:col-span-2">Описание<textarea name="description" maxLength={2000} defaultValue={lesson.description ?? ""} className="mt-1 w-full rounded border p-2" /></label>
-          <label>Длительность, секунд<input name="durationSeconds" type="number" min="1" max="21600" defaultValue={lesson.durationSeconds} required className="mt-1 w-full rounded border p-2" /></label>
+        <form onSubmit={(event) => submitLesson(event, lesson.id)} className="grid gap-3 sm:grid-cols-2">
+          <label>Позиция<input name="position" {...fieldAccessibility("position", formFields[`lesson-${lesson.id}`] ?? {}, `lesson-${lesson.id}`)} type="number" min="1" max="10000" defaultValue={lesson.position} required className="mt-1 w-full rounded border p-2" /><FieldMessage name="position" fields={formFields[`lesson-${lesson.id}`] ?? {}} prefix={`lesson-${lesson.id}`} /></label>
+          <label>Название<input name="title" {...fieldAccessibility("title", formFields[`lesson-${lesson.id}`] ?? {}, `lesson-${lesson.id}`)} minLength={3} maxLength={120} defaultValue={lesson.title} required className="mt-1 w-full rounded border p-2" /><FieldMessage name="title" fields={formFields[`lesson-${lesson.id}`] ?? {}} prefix={`lesson-${lesson.id}`} /></label>
+          <label className="sm:col-span-2">Описание<textarea name="description" {...fieldAccessibility("description", formFields[`lesson-${lesson.id}`] ?? {}, `lesson-${lesson.id}`)} maxLength={2000} defaultValue={lesson.description ?? ""} className="mt-1 w-full rounded border p-2" /><FieldMessage name="description" fields={formFields[`lesson-${lesson.id}`] ?? {}} prefix={`lesson-${lesson.id}`} /></label>
+          <DurationFields seconds={lesson.durationSeconds} fields={formFields[`lesson-${lesson.id}`] ?? {}} prefix={`lesson-${lesson.id}`} />
           <label className="flex items-center gap-2 self-end"><input type="checkbox" name="isPreview" defaultChecked={lesson.isPreview} /> Превью</label>
           <button type="submit" disabled={busy || uploading !== null} className="rounded border px-4 py-2 font-semibold disabled:opacity-50">Сохранить урок</button>
           <button type="button" onClick={() => void remove(lesson)} disabled={busy || uploading !== null} className="rounded border border-red-300 px-4 py-2 font-semibold text-red-800 disabled:opacity-50">Удалить урок</button>

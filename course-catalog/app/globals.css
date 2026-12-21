@@ -178,8 +178,19 @@ html.dark .text-zinc-700 {
 }
 
 html.dark .text-zinc-600,
-html.dark .text-zinc-500 {
+html.dark .text-zinc-500,
+html.dark .text-slate-600,
+html.dark .text-slate-500 {
   color: #a1a1aa !important;
+}
+
+html.dark .text-slate-900,
+html.dark .text-slate-800 {
+  color: #f4f4f5 !important;
+}
+
+html.dark .text-blue-700 {
+  color: #93c5fd !important;
 }
 
 html.dark .text-red-800,
@@ -188,9 +199,26 @@ html.dark .text-red-600 {
   color: #fca5a5 !important;
 }
 
-html.dark .text-amber-900,
-html.dark .text-green-800 {
+html.dark .text-amber-900 {
   color: #fde68a !important;
+}
+
+html.dark .text-green-800,
+html.dark .text-green-900,
+html.dark .text-emerald-950,
+html.dark .text-emerald-900,
+html.dark .text-emerald-800 {
+  color: #86efac !important;
+}
+
+html.dark .text-amber-700,
+html.dark .text-amber-600 {
+  color: #fbbf24 !important;
+}
+
+html.dark .border-green-200,
+html.dark .border-emerald-300 {
+  border-color: #3f6252 !important;
 }
 
 html.dark .border-zinc-200,
@@ -207,4 +235,31 @@ html.dark select {
   color-scheme: dark;
   background-color: #18181b;
   color: #f4f4f5;
+}
+
+/* Home page surfaces keep their own colors in both themes. */
+.home-hero {
+  background: linear-gradient(135deg, #ffffff, #fff1f2 58%, #ffe4e6);
+  border-color: #fecdd3;
+}
+
+.home-hero-eyebrow { color: #b91c1c; }
+.home-hero-title { color: #18181b; }
+.home-hero-description { color: #52525b; }
+
+.course-art {
+  background: linear-gradient(135deg, #fee2e2, #fff1f2);
+}
+
+html.dark .home-hero {
+  background: linear-gradient(135deg, #21191e, #302029 58%, #3b222b);
+  border-color: #57333f;
+}
+
+html.dark .home-hero-eyebrow { color: #fda4af; }
+html.dark .home-hero-title { color: #fafafa; }
+html.dark .home-hero-description { color: #d4d4d8; }
+
+html.dark .course-art {
+  background: linear-gradient(135deg, #351c25, #472330);
 }

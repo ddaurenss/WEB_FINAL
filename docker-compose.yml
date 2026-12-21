@@ -19,6 +19,7 @@ services:
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env before starting}
       ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-15}
       VIDEO_DIR: ${VIDEO_DIR:-/data/videos}
+      MEDIA_STORAGE: ${MEDIA_STORAGE:-filesystem}
       MAX_VIDEO_MB: ${MAX_VIDEO_MB:-50}
       GRAPHQL_INTROSPECTION: ${GRAPHQL_INTROSPECTION:-true}
       AI_MODE: ${AI_MODE:-mock}

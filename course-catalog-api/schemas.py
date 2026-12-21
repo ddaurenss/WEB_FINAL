@@ -141,7 +141,10 @@ class CertificateOut(CamelModel):
     revoked_at: datetime | None = None
     valid: bool = True
 
-class CertificateVerificationOut(CertificateOut):
+class CertificateVerificationOut(CamelModel):
+    student_name: str
+    course_title: str
+    issued_at: datetime
     valid: bool
 
 class ProgressToggleOut(CamelModel):
@@ -272,3 +275,12 @@ class AskOut(BaseModel):
     model: str
     answer: str
     sources: list[SearchResultOut]
+
+class CertificateRevocationOut(CamelModel):
+    code: str
+    revoked: bool
+    revoked_at: datetime
+
+class TranscriptSavedOut(CamelModel):
+    lesson_id: int
+    chunks: int

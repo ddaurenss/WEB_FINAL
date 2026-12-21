@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import io
 import re
-from datetime import UTC, datetime
 from typing import Annotated
 
+import services
 from auth import CurrentUser, require_admin
+from certificate_codes import normalize_code
 from db import get_db
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from embeddings import similarity
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import Response as RawResponse
 from models import (
     Certificate,
@@ -23,8 +25,9 @@ from models import (
     Tag,
 )
 from schemas import (
-    AnalyticsCourseOut,
     AnalyticsOut,
+    CertificateOut,
+    CertificateRevocationOut,
     LessonAnswerOut,
     LessonCitationOut,
     LessonQuestionInput,
@@ -36,8 +39,8 @@ from schemas import (
     TagOut,
     TranscriptInput,
     TranscriptOut,
+    TranscriptSavedOut,
 )
-from embeddings import similarity
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -54,13 +57,10 @@ def student_for(user: CurrentUser) -> int:
 
 
 def require_enrollment(db: Session, course_id: str, student_id: int) -> None:
-    if db.scalar(select(Enrollment.id).where(
-        Enrollment.course_id == course_id, Enrollment.student_id == student_id,
-    )) is None:
-        raise HTTPException(403, "Course enrollment required")
+    services.require_enrollment(db, course_id, student_id)
 
 
-@router.post("/courses/{course_id}/certificate", summary="Claim a certificate after completing the course")
+@router.post("/courses/{course_id}/certificate", response_model=CertificateOut, summary="Claim a certificate after completing the course")
 def claim_certificate(course_id: str, db: SessionDep, user: CurrentUser):
     student_id = student_for(user)
     course = db.get(Course, course_id)
@@ -75,7 +75,7 @@ def claim_certificate(course_id: str, db: SessionDep, user: CurrentUser):
     ) or 0
     if total == 0 or completed < total:
         raise HTTPException(409, "Complete all published lessons before claiming a certificate")
-    from main import certificate_payload, ensure_course_certificate
+    from services import certificate_payload, ensure_course_certificate
     certificate = ensure_course_certificate(db, student_id, course_id)
     if certificate is None or certificate.revoked_at is not None:
         raise HTTPException(409, "Certificate is unavailable or was revoked")
@@ -133,18 +133,7 @@ def set_course_tags(
     user: CurrentUser,
 ):
     require_admin(user)
-    course = db.get(Course, course_id)
-    if course is None:
-        raise HTTPException(404, "Course not found")
-    slugs = list(dict.fromkeys(slug.strip().casefold() for slug in tag_slugs))
-    if len(slugs) > 20:
-        raise HTTPException(422, "A course can have at most 20 tags")
-    tags = db.scalars(select(Tag).where(Tag.slug.in_(slugs)).order_by(Tag.name)).all() if slugs else []
-    if len(tags) != len(slugs):
-        raise HTTPException(404, "One or more tags were not found")
-    course.tags = tags
-    db.commit()
-    return tags
+    return services.set_course_tags(db, course_id, tag_slugs)
 
 
 @router.get("/courses/{course_id}/reviews", response_model=list[ReviewOut], summary="List visible course reviews")
@@ -174,19 +163,7 @@ def my_review(course_id: str, db: SessionDep, user: CurrentUser):
 @router.put("/courses/{course_id}/reviews/me", response_model=ReviewOut, summary="Write or update a course review")
 def write_review(course_id: str, data: ReviewInput, db: SessionDep, user: CurrentUser):
     student_id = student_for(user)
-    if db.get(Course, course_id) is None:
-        raise HTTPException(404, "Course not found")
-    require_enrollment(db, course_id, student_id)
-    review = db.scalar(select(Review).where(Review.course_id == course_id, Review.student_id == student_id))
-    if review is None:
-        review = Review(course_id=course_id, student_id=student_id, rating=data.rating, body=data.body.strip())
-        db.add(review)
-    else:
-        review.rating = data.rating
-        review.body = data.body.strip()
-        review.is_hidden = False
-    db.commit()
-    db.refresh(review)
+    review = services.write_review(db, course_id, student_id, data.rating, data.body)
     student = db.get(Student, student_id)
     return review_dict(review, student.name if student else "Student")
 
@@ -201,53 +178,34 @@ def moderation_reviews(db: SessionDep, user: CurrentUser):
     return [review_dict(review, name) for review, name in rows]
 
 
-@router.get("/admin/certificates", summary="List issued and revoked certificates")
+@router.get("/admin/certificates", response_model=list[CertificateOut], summary="List issued and revoked certificates")
 def admin_certificates(db: SessionDep, user: CurrentUser):
     require_admin(user)
-    return db.execute(select(Certificate).order_by(Certificate.issued_at.desc(), Certificate.code)).scalars().all()
+    from services import certificate_payload
+    rows = db.scalars(select(Certificate).order_by(Certificate.issued_at.desc(), Certificate.code)).all()
+    return [certificate_payload(row) for row in rows]
 
 
 @router.patch("/reviews/{review_id}/visibility", response_model=ReviewOut, summary="Hide or show a course review")
 def set_review_visibility(review_id: int, is_hidden: bool, db: SessionDep, user: CurrentUser):
     require_admin(user)
-    review = db.get(Review, review_id)
-    if review is None:
-        raise HTTPException(404, "Review not found")
-    review.is_hidden = is_hidden
-    db.commit()
-    db.refresh(review)
+    review = services.set_review_visibility(db, review_id, is_hidden)
     student = db.get(Student, review.student_id)
     return review_dict(review, student.name if student else "Student")
 
 
 @router.get("/lessons/{lesson_id}/position", response_model=PositionOut, summary="Get the student's saved playback position")
 def get_position(lesson_id: int, db: SessionDep, user: CurrentUser):
-    student_id = student_for(user)
-    lesson = db.get(Lesson, lesson_id)
-    if lesson is None or lesson.video_status != "ready":
-        raise HTTPException(404, "Lesson not found")
-    require_enrollment(db, lesson.course_id, student_id)
-    progress = db.get(LessonProgress, (student_id, lesson_id))
+    lesson = services.enrolled_lesson(db, lesson_id, student_for(user))
+    progress = db.get(LessonProgress, (user.student_id, lesson_id))
     return {"lessonId": lesson_id, "positionSeconds": progress.position_seconds if progress else 0,
             "durationSeconds": lesson.duration_seconds}
 
 
 @router.put("/lessons/{lesson_id}/position", response_model=PositionOut, summary="Save the student's playback position")
 def save_position(lesson_id: int, data: PositionInput, db: SessionDep, user: CurrentUser):
-    student_id = student_for(user)
-    lesson = db.get(Lesson, lesson_id)
-    if lesson is None or lesson.video_status != "ready":
-        raise HTTPException(404, "Lesson not found")
-    require_enrollment(db, lesson.course_id, student_id)
-    progress = db.get(LessonProgress, (student_id, lesson_id))
-    position = min(data.position_seconds, max(0, lesson.duration_seconds - 1))
-    if progress is None:
-        progress = LessonProgress(student_id=student_id, lesson_id=lesson_id, completed_at=None, position_seconds=position)
-        db.add(progress)
-    else:
-        progress.position_seconds = position
-    db.commit()
-    return {"lessonId": lesson_id, "positionSeconds": position, "durationSeconds": lesson.duration_seconds}
+    position, duration = services.save_position(db, lesson_id, student_for(user), data.position_seconds)
+    return {"lessonId": lesson_id, "positionSeconds": position, "durationSeconds": duration}
 
 
 @router.get("/admin/analytics", response_model=AnalyticsOut, summary="Get course and learning analytics")
@@ -291,14 +249,14 @@ def analytics(db: SessionDep, user: CurrentUser):
     }
 
 
-@router.get("/certificates/{code}/pdf", summary="Download a printable course completion certificate")
+@router.get("/certificates/{code}/pdf", response_class=RawResponse, responses={200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}}}, summary="Download a printable course completion certificate")
 def certificate_pdf(code: str, db: SessionDep):
-    certificate = db.get(Certificate, code.strip().upper())
+    certificate = db.get(Certificate, normalize_code(code)) if normalize_code(code) else None
     if certificate is None or certificate.revoked_at is not None:
         raise HTTPException(404, "Certificate not found")
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfbase.ttfonts import TTFError, TTFont
     from reportlab.pdfgen import canvas
     output = io.BytesIO()
     page = landscape(A4)
@@ -308,7 +266,7 @@ def certificate_pdf(code: str, db: SessionDep):
         try:
             pdfmetrics.registerFont(TTFont("DejaVu", font_path))
             font_name = "DejaVu"
-        except Exception:
+        except (OSError, TTFError):
             font_name = "Helvetica"
     else:
         font_name = "DejaVu"
@@ -340,15 +298,13 @@ def certificate_pdf(code: str, db: SessionDep):
     })
 
 
-@router.post("/certificates/{code}/revoke", summary="Revoke a course certificate")
+@router.post("/certificates/{code}/revoke", response_model=CertificateRevocationOut, summary="Revoke a course certificate")
 def revoke_certificate(code: str, db: SessionDep, user: CurrentUser):
     require_admin(user)
-    certificate = db.get(Certificate, code.strip().upper())
-    if certificate is None:
-        raise HTTPException(404, "Certificate not found")
-    if certificate.revoked_at is None:
-        certificate.revoked_at = datetime.now(UTC)
-        db.commit()
+    normalized = normalize_code(code)
+    if normalized is None:
+        raise services.ServiceError("CERTIFICATE_NOT_FOUND", "Certificate not found")
+    certificate = services.revoke_certificate(db, normalized)
     return {"code": certificate.code, "revoked": True, "revokedAt": certificate.revoked_at}
 
 
@@ -399,7 +355,7 @@ def _vtt_seconds(value: str) -> int:
     return hours * 3600 + minutes * 60 + seconds
 
 
-@router.put("/lessons/{lesson_id}/transcript", summary="Save a timed WebVTT transcript for AI search")
+@router.put("/lessons/{lesson_id}/transcript", response_model=TranscriptSavedOut, summary="Save a timed WebVTT transcript for AI search")
 def save_transcript(lesson_id: int, data: TranscriptInput, db: SessionDep, user: CurrentUser):
     require_admin(user)
     lesson = db.get(Lesson, lesson_id)

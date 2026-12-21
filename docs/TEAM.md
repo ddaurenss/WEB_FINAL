@@ -7,9 +7,9 @@
 | Участник | GitHub login | Роли | Фактический вклад по доступным данным |
 | --- | --- | --- | --- |
 | Dauren Sartov | ddaurenss (из URL origin) | Frontend, Backend, DevOps и AI — совместно | Git history в текущем клоне содержит коммиты только под именем Dauren Sartov |
-| Maratov Sultanbeybarys | Не предоставлен | Frontend, Backend, DevOps и AI — совместно | Отдельные авторские коммиты и PR пока не подтверждены |
+| Maratov Sultanbeybarys | beybarys055 (со слов владельца) | Frontend, Backend, DevOps и AI — совместно | Отдельные авторские коммиты и PR пока не подтверждены |
 
-> Login Dauren взят из URL origin-репозитория. Login второго участника владелец не предоставил.
+> Login Dauren взят из URL origin-репозитория. По сообщению владельца, работу вдвоём разрешили. Подтверждение преподавателя в репозитории не приложено.
 
 ## Статус общего репозитория
 

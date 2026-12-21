@@ -28,6 +28,11 @@ PROBLEMS = {
     "UNSUPPORTED_VIDEO_TYPE": (415, "unsupported-video-type", "Only MP4 and WebM videos are supported"),
     "ALREADY_FAVORITED": (409, "already-favorited", "Course is already in favorites"),
     "LESSON_POSITION_TAKEN": (409, "lesson-position-taken", "Lesson position is already in use"),
+    "ENROLLMENT_REQUIRED": (403, "enrollment-required", "Course enrollment required"),
+    "TOO_MANY_TAGS": (422, "too-many-tags", "Too many tags"),
+    "TAG_NOT_FOUND": (404, "tag-not-found", "Tag not found"),
+    "REVIEW_NOT_FOUND": (404, "review-not-found", "Review not found"),
+    "CERTIFICATE_UNAVAILABLE": (503, "certificate-unavailable", "Certificate unavailable"),
 }
 
 
@@ -78,13 +83,18 @@ def install(app: FastAPI) -> None:
             )
         phrase = HTTPStatus(exc.status_code).phrase
         detail = exc.detail if exc.detail != phrase else None
-        return problem(
-            request,
-            exc.status_code,
-            phrase,
-            detail=detail,
-            headers=exc.headers,
-        )
+        slug = {401: "authentication-required", 403: "forbidden", 404: "not-found",
+                405: "method-not-allowed", 413: "payload-too-large", 415: "unsupported-media-type",
+                416: "range-not-satisfiable", 429: "rate-limited", 503: "service-unavailable"}.get(exc.status_code, "http-error")
+        if isinstance(detail, str):
+            for known in ("ai-unavailable", "ai-bad-response", "rate-limited"):
+                if detail.startswith(known + ":"):
+                    slug = known
+                    detail = detail.split(":", 1)[1].strip()
+                    break
+        return problem(request, exc.status_code, phrase, detail=detail,
+                       type=BASE + slug, headers=exc.headers)
+
 
     @app.exception_handler(RequestValidationError)
     async def on_validation_error(request: Request, exc: RequestValidationError):

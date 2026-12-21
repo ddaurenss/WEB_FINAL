@@ -29,9 +29,11 @@ export async function login(_state: LoginState, formData: FormData): Promise<Log
       cache: "no-store",
     });
   } catch {
-    return { error: "Authentication service is unavailable", email };
+    return { error: "Сервис входа временно недоступен. Попробуйте ещё раз.", email };
   }
-  if (!response.ok) return { error: "Invalid e-mail or password", email };
+  if (response.status === 429) return { error: "Слишком много попыток входа. Попробуйте позже.", email };
+  if (response.status >= 500) return { error: "Сервис входа временно недоступен. Попробуйте ещё раз.", email };
+  if (!response.ok) return { error: "Неверный email или пароль.", email };
   const data = await response.json() as { access_token: string; refresh_token: string; expires_in: number; refresh_expires_in: number };
   await saveToken(data.access_token, data.expires_in, data.refresh_token, data.refresh_expires_in);
   redirect(nextPath);

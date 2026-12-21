@@ -7,8 +7,10 @@ from pathlib import Path
 
 from config import settings
 from db import SessionLocal
+from embeddings import MODEL, content, content_hash, embed
 from models import (
     Course,
+    CourseEmbedding,
     Enrollment,
     Lesson,
     LessonProgress,
@@ -240,6 +242,21 @@ with SessionLocal() as db:
                 if progress is None:
                     db.add(LessonProgress(student_id=aigerim.id, lesson_id=first_lesson.id, completed_at=func.now()))
 
+        db.commit()
+
+    # Build the local index without contacting an external provider.
+    # Live indexes are populated explicitly with reindex.py.
+    if settings.ai_mode == "mock":
+        model = f"{MODEL}-{settings.embedding_dimensions}"
+        for course in db.scalars(select(Course)):
+            digest = content_hash(course)
+            row = db.get(CourseEmbedding, course.id)
+            if row is None:
+                db.add(CourseEmbedding(course_id=course.id, model=model, content_hash=digest,
+                                       embedding=embed(content(course), settings.embedding_dimensions)))
+            elif row.model != model or row.content_hash != digest:
+                row.model, row.content_hash = model, digest
+                row.embedding = embed(content(course), settings.embedding_dimensions)
         db.commit()
 
     if settings.env == "production" and os.getenv("SEED_CATALOG", "false").casefold() == "true":

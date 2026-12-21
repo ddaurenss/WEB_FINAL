@@ -25,7 +25,7 @@ logger = logging.getLogger("course_catalog.auth")
 _login_attempts: dict[str, list[float]] = {}
 _login_lock = threading.Lock()
 _login_last_prune = 0.0
-REFRESH_TTL = timedelta(days=30)
+REFRESH_TTL = timedelta(minutes=settings.access_token_minutes)
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login", auto_error=False)
 SessionDep = Annotated[Session, Depends(get_db)]
 TokenDep = Annotated[str | None, Depends(oauth2_scheme)]
@@ -101,25 +101,6 @@ def register(data: RegisterIn, db: SessionDep):
     student, user = services.register_student(db, data.name, data.email, password_hash.hash(data.password))
     return {"id": user.id, "email": user.email, "role": user.role, "studentId": student.id,
             **issue_session(db, user)}
-
-
-@router.post("/refresh", response_model=Token, summary="Renew an access token for an active session")
-def refresh(data: RefreshRequest, db: SessionDep):
-    token_hash = hashlib.sha256(data.refresh_token.encode()).hexdigest()
-    session = db.scalar(select(RefreshSession).where(RefreshSession.refresh_hash == token_hash))
-    now = datetime.now(UTC)
-    if session is None or session.revoked_at is not None or session.expires_at <= now:
-        raise unauthorized("Session expired")
-    user = db.get(User, session.user_id)
-    if user is None:
-        raise unauthorized("Session expired")
-    return {
-        "access_token": create_access_token(user.id, session.id),
-        "refresh_token": data.refresh_token,
-        "expires_in": settings.access_token_minutes * 60,
-        "refresh_expires_in": max(0, int((session.expires_at - now).total_seconds())),
-        "token_type": "bearer",
-    }
 
 
 @router.post("/logout", status_code=204, summary="Revoke the current refresh session")

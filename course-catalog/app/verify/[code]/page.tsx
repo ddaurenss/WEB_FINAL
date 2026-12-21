@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { API_URL } from "@/lib/api";
 import { CertificateLookupForm } from "@/components/CertificateLookupForm";
-import type { Certificate } from "@/components/CertificateCard";
 
-type Verification = Certificate & { valid: boolean };
+
+type Verification = { studentName: string; courseTitle: string; issuedAt: string; valid: boolean };
 
 export default async function VerifyCertificateCodePage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
@@ -20,10 +20,10 @@ export default async function VerifyCertificateCodePage({ params }: { params: Pr
         <dl className="mt-6 grid gap-4 sm:grid-cols-2">
           <div className="rounded-xl border border-emerald-200 bg-white p-4"><dt className="text-sm text-zinc-500">Выпускник</dt><dd className="mt-1 font-semibold">{certificate.studentName}</dd></div>
           <div className="rounded-xl border border-emerald-200 bg-white p-4"><dt className="text-sm text-zinc-500">Курс</dt><dd className="mt-1 font-semibold">{certificate.courseTitle}</dd></div>
-          <div className="rounded-xl border border-emerald-200 bg-white p-4"><dt className="text-sm text-zinc-500">Завершено уроков</dt><dd className="mt-1 font-semibold">{certificate.completedLessons} из {certificate.totalLessons}</dd></div>
+
           <div className="rounded-xl border border-emerald-200 bg-white p-4"><dt className="text-sm text-zinc-500">Дата выдачи</dt><dd className="mt-1 font-semibold">{certificate.issuedAt.slice(0, 10)}</dd></div>
         </dl>
-        <p className="mt-5 break-all font-mono text-sm">Код: {certificate.code}</p>
+        <p className="mt-5 break-all font-mono text-sm">Код: {code}</p>
       </> : <p className="mt-3 text-zinc-600">Код неверный или сертификат больше не действителен. Проверьте символы и попробуйте снова.</p>}
     </section>
     {!certificate?.valid && <section className="rounded-2xl border bg-white p-5">

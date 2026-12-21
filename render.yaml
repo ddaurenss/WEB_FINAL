@@ -30,6 +30,8 @@ services:
         value: mock
       - key: SEED_CATALOG
         value: "true"
+      - key: MEDIA_STORAGE
+        value: database
       - key: ADMIN_EMAIL
         value: admin@example.com
       - key: ADMIN_PASSWORD

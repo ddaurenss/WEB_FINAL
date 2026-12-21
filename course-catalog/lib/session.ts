@@ -4,6 +4,7 @@ import { API_URL } from "./api";
 
 export const COOKIE = "session";
 export const REFRESH_COOKIE = "refresh_session";
+export const SESSION_SEEN_COOKIE = "session_seen";
 
 export async function saveToken(token: string, maxAge: number, refreshToken?: string, refreshMaxAge = 30 * 24 * 60 * 60) {
   const store = await cookies();
@@ -14,6 +15,7 @@ export async function saveToken(token: string, maxAge: number, refreshToken?: st
     path: "/",
     maxAge,
   });
+  store.set(SESSION_SEEN_COOKIE, "1", { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 7 * 24 * 60 * 60 });
   if (refreshToken) {
     store.set(REFRESH_COOKIE, refreshToken, {
       httpOnly: true,
@@ -32,6 +34,7 @@ export async function readToken() {
 export async function deleteSession() {
   const store = await cookies();
   const refreshToken = store.get(REFRESH_COOKIE)?.value;
+  store.set(SESSION_SEEN_COOKIE, "1", { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 7 * 24 * 60 * 60 });
   if (refreshToken) {
     try {
       await fetch(`${API_URL}/auth/logout`, {
@@ -47,6 +50,7 @@ export async function deleteSession() {
   }
   store.delete(COOKIE);
   store.delete(REFRESH_COOKIE);
+  store.delete(SESSION_SEEN_COOKIE);
 }
 
 export async function readRefreshToken() {

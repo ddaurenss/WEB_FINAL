@@ -7,7 +7,7 @@ export default async function CoursesPage() {
   return (
     <div className="space-y-8">
       <div className="space-y-2">
-        <span className="inline-block text-xs uppercase tracking-widest font-bold text-red-600 bg-red-50 border border-red-200 px-3 py-1 rounded-full">
+        <span className="inline-block text-xs uppercase tracking-widest font-bold text-red-800 bg-red-50 border border-red-200 px-3 py-1 rounded-full">
           Available courses
         </span>
         <h1 className="text-4xl font-extrabold tracking-tight text-zinc-900">
