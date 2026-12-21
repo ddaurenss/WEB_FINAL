@@ -7,5 +7,7 @@
 5. Play a lesson through the same-origin Next.js route; seek and inspect Range (206).
 6. Mark the lesson complete and show the progress endpoint.
 7. Open the course in two windows and like/enroll to show live counters.
+8. Save a course to Favorites, open `/favorites`, and remove it.
+9. Open `/assistant`, run a recommendation and a catalog question; show course source links.
 
-Before the class demonstration, use a prepared small sample video and fill in the team and AI/RAG demonstration after those requirements are implemented.
+Before the class demonstration, use a prepared small sample video and fill in team names and the exact lecture-aligned scenario.

@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Identity, UniqueConstraint, func, text, JSON
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Identity, UniqueConstraint, Index, func, text, JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from db import Base
 
@@ -45,9 +45,9 @@ class Enrollment(Base):
 
 class Lesson(Base):
     __tablename__ = "lessons"
-    __table_args__ = (UniqueConstraint("course_id", "position"), CheckConstraint("position > 0", name="position"))
+    __table_args__ = (UniqueConstraint("course_id", "position"), CheckConstraint("position > 0", name="position"), Index("ix_lessons_course_id", "course_id"))
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
-    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"))
     position: Mapped[int]
     title: Mapped[str]
     description: Mapped[str] = mapped_column(server_default=text("''"))
@@ -55,14 +55,14 @@ class Lesson(Base):
     is_preview: Mapped[bool] = mapped_column(server_default=text("false"))
     video_path: Mapped[str | None]
     video_type: Mapped[str | None]
-    video_size: Mapped[int | None]
+    video_size: Mapped[int | None] = mapped_column(BigInteger)
 
 class LessonProgress(Base):
     __tablename__ = "lesson_progress"
-    __table_args__ = (UniqueConstraint("lesson_id", "student_id"),)
+    __table_args__ = (UniqueConstraint("lesson_id", "student_id"), Index("ix_lesson_progress_lesson_id", "lesson_id"), Index("ix_lesson_progress_student_id", "student_id"))
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
-    lesson_id: Mapped[int] = mapped_column(ForeignKey("lessons.id", ondelete="CASCADE"), index=True)
-    student_id: Mapped[int] = mapped_column(ForeignKey("students.id", ondelete="CASCADE"), index=True)
+    lesson_id: Mapped[int] = mapped_column(ForeignKey("lessons.id", ondelete="CASCADE"))
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id", ondelete="CASCADE"))
     completed: Mapped[bool] = mapped_column(server_default=text("false"))
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
@@ -73,3 +73,11 @@ class CourseEmbedding(Base):
     content_hash: Mapped[str]
     embedding: Mapped[list[float]] = mapped_column(JSON)
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+class Favorite(Base):
+    __tablename__ = "favorites"
+    __table_args__ = (UniqueConstraint("student_id", "course_id"), Index("ix_favorites_student_id", "student_id"), Index("ix_favorites_course_id", "course_id"))
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    student_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("students.id", ondelete="CASCADE"))
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from db import get_db
-from models import Course, Enrollment, Student, Lesson, LessonProgress, CourseEmbedding
+from models import Course, Enrollment, Student, Lesson, LessonProgress, CourseEmbedding, Favorite
 from schemas import CourseOut, CourseStats, EnrollmentDetail, EnrollmentIn, EnrollmentOut, StudentIn, StudentOut
 import problem
 import services
@@ -529,3 +529,33 @@ def course_stats(db: SessionDep):
     enrolled = func.count(Enrollment.id).label("enrolled")
     stmt = select(Course.id.label("course_id"), enrolled).outerjoin(Course.enrollments)
     return db.execute(stmt.group_by(Course.id).order_by(enrolled.desc(), Course.id)).all()
+
+@app.get("/favorites")
+def get_favorites(db: SessionDep, user: CurrentUser):
+    if user.role != "student" or user.student_id is None: raise HTTPException(403, "Student account required")
+    stmt = select(Course.id, Course.title, Course.description, Course.credits, Course.is_elective, Course.likes, Course.level, Favorite.created_at).join(Favorite, Favorite.course_id == Course.id).where(Favorite.student_id == user.student_id).order_by(Favorite.created_at.desc())
+    rows = db.execute(stmt).mappings().all()
+    return [{"id": row["id"], "title": row["title"], "description": row["description"], "credits": row["credits"],
+             "isElective": row["is_elective"], "likes": row["likes"], "level": row["level"], "createdAt": row["created_at"]} for row in rows]
+
+@app.get("/favorites/{course_id}")
+def favorite_state(course_id: str, db: SessionDep, user: CurrentUser):
+    if user.role != "student" or user.student_id is None: raise HTTPException(403, "Student account required")
+    return {"courseId": course_id, "favorited": bool(db.scalar(select(Favorite.id).where(Favorite.student_id == user.student_id, Favorite.course_id == course_id)))}
+
+@app.post("/favorites/{course_id}", status_code=201)
+def add_favorite(course_id: str, db: SessionDep, user: CurrentUser):
+    if user.role != "student" or user.student_id is None: raise HTTPException(403, "Student account required")
+    if db.get(Course, course_id) is None: raise services.ServiceError("COURSE_NOT_FOUND", "Course not found")
+    if db.scalar(select(Favorite.id).where(Favorite.student_id == user.student_id, Favorite.course_id == course_id)):
+        raise services.ServiceError("ALREADY_FAVORITED", "Course is already in favorites")
+    row = Favorite(student_id=user.student_id, course_id=course_id)
+    db.add(row); db.commit()
+    return {"courseId": course_id, "favorited": True}
+
+@app.delete("/favorites/{course_id}", status_code=204)
+def remove_favorite(course_id: str, db: SessionDep, user: CurrentUser):
+    if user.role != "student" or user.student_id is None: raise HTTPException(403, "Student account required")
+    row = db.scalar(select(Favorite).where(Favorite.student_id == user.student_id, Favorite.course_id == course_id))
+    if row is None: raise HTTPException(404, "favorite-not-found")
+    db.delete(row); db.commit()

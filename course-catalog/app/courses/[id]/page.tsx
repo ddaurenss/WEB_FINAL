@@ -5,6 +5,7 @@ import { EnrollForm } from "@/components/EnrollForm";
 import LikeButton from "@/components/LikeButton";
 import { API_URL } from "@/lib/api";
 import { CourseLiveCounters } from "@/components/CourseLiveCounters";
+import { FavoriteButton } from "@/components/FavoriteButton";
 
 type CoursePageProps = {
   params: Promise<{ id: string }>;
@@ -49,7 +50,7 @@ export default async function CoursePage({ params }: CoursePageProps) {
             <span className="text-xl font-black text-zinc-900">
               {course.credits} credits
             </span>
-            <div className="space-y-2 text-right"><LikeButton courseId={course.id} initialLikes={course.likes} /><CourseLiveCounters courseId={course.id} likes={course.likes} enrolled={stats.find((item) => item.course_id === course.id)?.enrolled ?? 0} /></div>
+            <div className="space-y-2 text-right"><LikeButton courseId={course.id} initialLikes={course.likes} /><FavoriteButton courseId={course.id} /><CourseLiveCounters courseId={course.id} likes={course.likes} enrolled={stats.find((item) => item.course_id === course.id)?.enrolled ?? 0} /></div>
           </div>
         </div>
       </article>

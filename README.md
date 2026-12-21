@@ -13,6 +13,8 @@ docker compose up --build --wait
 
 Frontend: http://localhost:3000 · API: http://localhost:8000 · Swagger: http://localhost:8000/docs
 
+Run the repeatable API smoke suite from the repository root with `python check_all.py` while Compose is running.
+
 Первый запуск применяет Alembic миграции и создаёт демо-каталог и учётные записи. Учётные записи для локальной демонстрации:
 
 - admin@example.com / admin-demo-password

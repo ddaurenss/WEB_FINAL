@@ -24,6 +24,7 @@ PROBLEMS = {
     "COURSE_HAS_ENROLLMENTS": (409, "course-has-enrollments", "Course still has enrollments"),
     "VIDEO_TOO_LARGE": (413, "video-too-large", "Video exceeds the upload limit"),
     "UNSUPPORTED_VIDEO_TYPE": (415, "unsupported-video-type", "Only MP4 and WebM videos are supported"),
+    "ALREADY_FAVORITED": (409, "already-favorited", "Course is already in favorites"),
 }
 
 
