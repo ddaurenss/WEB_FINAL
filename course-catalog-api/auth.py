@@ -1,18 +1,18 @@
 """Authentication and reusable access rules."""
+import hashlib
 import logging
+import secrets
 import threading
 import time
-import hashlib
-import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import jwt
 import services
+from config import settings
 from db import get_db
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from config import settings
 from models import RefreshSession, User
 from pydantic import BaseModel, Field
 from schemas import RegisterIn, RegistrationOut, Token

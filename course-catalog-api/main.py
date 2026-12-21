@@ -35,6 +35,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
+from feature_routes import router as features_router
 from graphql_api import graphql_app
 from models import (
     Certificate,
@@ -46,19 +47,17 @@ from models import (
     Lesson,
     LessonProgress,
     Review,
-    Tag,
     Student,
+    Tag,
 )
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from realtime import hub
-from feature_routes import router as features_router
-from video_processing import process_video_file
 from schemas import (
     AskOut,
     CertificateOut,
     CertificateVerificationOut,
-    CourseOut,
     CourseLikeStateOut,
+    CourseOut,
     CourseProgressOut,
     CourseStats,
     EnrollmentDetail,
@@ -84,6 +83,7 @@ from schemas import (
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
+from video_processing import process_video_file
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("course_catalog.ai")

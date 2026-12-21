@@ -34,7 +34,7 @@ def make_video(container: str) -> bytes:
         result = subprocess.run(
             ["ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
              "color=c=blue:s=320x180:r=10", "-t", "12", "-an", *encoder, path],
-            capture_output=True, text=True, timeout=30,
+            check=False, capture_output=True, text=True, timeout=30,
         )
         if result.returncode != 0:
             raise RuntimeError(f"Unable to create {container} fixture: {result.stderr[-500:]}")

@@ -7,7 +7,16 @@ from pathlib import Path
 
 from config import settings
 from db import SessionLocal
-from models import Course, Enrollment, Lesson, LessonProgress, Review, Student, Tag, User
+from models import (
+    Course,
+    Enrollment,
+    Lesson,
+    LessonProgress,
+    Review,
+    Student,
+    Tag,
+    User,
+)
 from security import password_hash
 from sqlalchemy import func, select
 

@@ -34,7 +34,7 @@ jobs:
           API_URL: http://127.0.0.1:8000
         run: npm run build
       - name: Install Python check tools
-        run: python -m pip install ruff pip-audit
+        run: python -m pip install ruff==0.17.8 pip-audit
       - name: Lint API source
         run: ruff check course-catalog-api/auth.py course-catalog-api/bootstrap.py course-catalog-api/config.py course-catalog-api/graphql_api.py course-catalog-api/main.py course-catalog-api/models.py course-catalog-api/problem.py course-catalog-api/realtime.py course-catalog-api/reindex.py course-catalog-api/schemas.py course-catalog-api/services.py course-catalog-api/check_all.py course-catalog-api/alembic/versions/0008_finalize_course_video_schema.py course-catalog-api/alembic/versions/0009_course_certificates.py
       - name: Audit backend dependencies
