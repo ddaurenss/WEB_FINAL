@@ -32,8 +32,12 @@ export function CourseLiveCounters({ courseId, likes: initialLikes, enrolled: in
         if (!ticketResponse.ok) throw new Error("ticket unavailable");
         const { ticket } = await ticketResponse.json() as { ticket: string };
         if (stopped) return;
-        const wsBase = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/ws";
-        socket = new WebSocket(`${wsBase}?ticket=${encodeURIComponent(ticket)}`);
+        const configuredWsUrl = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/ws";
+        const wsBase = new URL(configuredWsUrl);
+        if (wsBase.protocol === "https:") wsBase.protocol = "wss:";
+        if (wsBase.protocol === "http:") wsBase.protocol = "ws:";
+        if (wsBase.pathname === "/") wsBase.pathname = "/ws";
+        socket = new WebSocket(`${wsBase.toString()}?ticket=${encodeURIComponent(ticket)}`);
         socket.onopen = () => {
           setStatus("обновляется в реальном времени");
           delay = 1000;

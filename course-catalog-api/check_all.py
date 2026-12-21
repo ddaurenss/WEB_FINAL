@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import subprocess
 import sys
 import time
 import uuid
@@ -23,10 +24,45 @@ def check(name: str, condition: object) -> None:
     print(f"{'PASS' if passed else 'FAIL'} {name}", flush=True)
 
 
-def test_websockets(client: httpx.Client, student_headers: dict[str, str]) -> tuple[bool, bool, bool]:
+def make_video(container: str) -> bytes:
+    extension = "mp4" if container == "mp4" else "webm"
+    path = f"/tmp/course-catalog-check-{uuid.uuid4().hex}.{extension}"
+    encoder = ["-c:v", "mpeg4", "-q:v", "7", "-movflags", "+faststart"] if container == "mp4" else [
+        "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "100k",
+    ]
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+             "color=c=blue:s=320x180:r=10", "-t", "12", "-an", *encoder, path],
+            capture_output=True, text=True, timeout=30,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"Unable to create {container} fixture: {result.stderr[-500:]}")
+        with open(path, "rb") as stream:
+            return stream.read()
+    finally:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+
+
+def wait_until_video_ready(client: httpx.Client, lesson_id: int, admin_headers: dict[str, str]) -> dict:
+    for _ in range(40):
+        response = client.get(f"/lessons/{lesson_id}", headers=admin_headers)
+        if response.status_code != 200:
+            return {}
+        lesson = response.json()
+        if lesson.get("videoStatus") != "processing":
+            return lesson
+        time.sleep(0.25)
+    return {}
+
+
+def test_websockets(client: httpx.Client, student_headers: dict[str, str]) -> tuple[bool, bool, bool, bool]:
     first = client.post("/ws/ticket", headers=student_headers)
     if first.status_code != 200:
-        return False, False, False
+        return False, False, False, False
     ticket = first.json()["ticket"]
 
     async def one_use_and_origin() -> tuple[bool, bool, bool]:
@@ -54,6 +90,26 @@ def test_websockets(client: httpx.Client, student_headers: dict[str, str]) -> tu
                     foreign_rejected = False
             except (TimeoutError, OSError, websockets.exceptions.WebSocketException):
                 foreign_rejected = True
+
+        async def rejects_message(payload: str) -> bool:
+            ticket_response = client.post("/ws/ticket", headers=student_headers)
+            if ticket_response.status_code != 200:
+                return False
+            try:
+                async with websockets.connect(
+                    f"{WS}?ticket={ticket_response.json()['ticket']}",
+                    origin="http://localhost:3000", open_timeout=5,
+                ) as socket:
+                    await socket.send(payload)
+                    await socket.recv()
+                    return False
+            except websockets.exceptions.ConnectionClosed as exc:
+                return exc.code == 1008
+            except (TimeoutError, OSError, websockets.exceptions.WebSocketException):
+                return False
+
+        invalid_message_rejected = await rejects_message('{"type":"unexpected"}')
+        oversized_message_rejected = await rejects_message("x" * 1025)
 
         async with httpx.AsyncClient(base_url=BASE, timeout=10) as async_client:
             async_client.headers.update(student_headers)
@@ -86,7 +142,12 @@ def test_websockets(client: httpx.Client, student_headers: dict[str, str]) -> tu
                 sixth_rejected = False
             finally:
                 await asyncio.gather(*(socket.close() for socket in sockets), return_exceptions=True)
-        return valid_ping, replay_rejected, foreign_rejected and accepted and sixth_rejected
+        return (
+            valid_ping,
+            replay_rejected,
+            foreign_rejected and accepted and sixth_rejected,
+            invalid_message_rejected and oversized_message_rejected,
+        )
 
     return asyncio.run(one_use_and_origin())
 
@@ -97,13 +158,18 @@ PUBLIC = {
     ("GET", "/courses"),
     ("GET", "/courses/{course_id}"),
     ("GET", "/courses/{course_id}/lessons"),
+    ("GET", "/courses/{course_id}/reviews"),
     ("GET", "/courses/{course_id}/similar"),
+    ("GET", "/tags"),
     ("GET", "/stats/courses"),
     ("GET", "/graphql"),
     ("POST", "/graphql"),
     ("GET", "/certificates/{code}"),
+    ("GET", "/certificates/{code}/pdf"),
     ("POST", "/auth/login"),
     ("POST", "/auth/register"),
+    ("POST", "/auth/refresh"),
+    ("POST", "/auth/logout"),
 }
 
 
@@ -287,11 +353,18 @@ try:
         check("web admin page blocks a guest", guest_admin.status_code in {200, 307, 308}
               and ("/login" in admin_location or "Войти" in guest_admin.text)
               and "Курсы и видеоуроки" not in guest_admin.text)
+        csrf_foreign = httpx.post(f"{WEB}/api/courses/modern-frontend/like", headers={"Origin": "http://evil.example"})
+        csrf_missing = httpx.post(f"{WEB}/api/courses/modern-frontend/like")
+        check("cookie-authenticated BFF rejects missing or foreign Origin", csrf_foreign.status_code == 403 and csrf_missing.status_code == 403)
 
         weak_registration = client.post("/auth/register", json={
             "name": "Smoke User", "email": f"weak-{uuid.uuid4().hex}@example.test", "password": "12345678901234",
         })
         check("registration rejects short passwords", weak_registration.status_code == 422)
+        long_registration = client.post("/auth/register", json={
+            "name": "Smoke User", "email": f"long-{uuid.uuid4().hex}@example.test", "password": "x" * 129,
+        })
+        check("registration rejects passwords over 128 characters", long_registration.status_code == 422)
         duplicate_registration = client.post("/auth/register", json={
             "name": "Smoke User", "email": "aigerim@example.com", "password": "123456789012345",
         })
@@ -304,15 +377,40 @@ try:
             "name": " Smoke Student ", "email": f"Check-{temp_id}@Example.test", "password": "smoke-registration-password",
         })
         check("student registration succeeds and normalizes input", registered.status_code == 201 and registered.json().get("email") == temp_email and registered.json().get("role") == "student")
+        case_duplicate = client.post("/auth/register", json={
+            "name": "Smoke Student", "email": temp_email, "password": "smoke-registration-password",
+        })
+        check("registration treats email case variants as the same account", registered.status_code == 201 and case_duplicate.status_code == 409)
+        check("registration response never echoes the password", registered.status_code == 201 and "smoke-registration-password" not in registered.text)
         if registered.status_code == 201:
             ai_student_headers = {"Authorization": f"Bearer {registered.json()['access_token']}"}
             new_user = client.get("/me", headers=ai_student_headers)
             check("new registration receives usable JWT", new_user.status_code == 200 and new_user.json().get("email") == temp_email)
+            session_registration = client.post("/auth/register", json={
+                "name": "Session Check", "email": f"session-{uuid.uuid4().hex}@example.test",
+                "password": "session-check-password",
+            })
+            session_data = session_registration.json() if session_registration.status_code == 201 else {}
+            old_session_headers = {"Authorization": f"Bearer {session_data.get('access_token', '')}"}
+            refreshed = client.post("/auth/refresh", json={"refresh_token": session_data.get("refresh_token", "")})
+            refreshed_data = refreshed.json() if refreshed.status_code == 200 else {}
+            fresh_session_headers = {"Authorization": f"Bearer {refreshed_data.get('access_token', '')}"}
+            check("refresh token renews an active access token", session_registration.status_code == 201 and refreshed.status_code == 200 and client.get("/me", headers=fresh_session_headers).status_code == 200)
+            signed_out = client.post("/auth/logout", json={"refresh_token": session_data.get("refresh_token", "")})
+            check("logout revokes old and refreshed access tokens", signed_out.status_code == 204 and client.get("/me", headers=old_session_headers).status_code == 401 and client.get("/me", headers=fresh_session_headers).status_code == 401)
+            check("revoked refresh token cannot be reused", client.post("/auth/refresh", json={"refresh_token": session_data.get("refresh_token", "")}).status_code == 401)
 
         student_login = client.post("/auth/login", data={"username": "aigerim@example.com", "password": "aigerim-demo-pass"})
         admin_login = client.post("/auth/login", data={"username": "admin@example.com", "password": "admin-demo-password"})
         check("seeded student login works", student_login.status_code == 200)
         check("seeded administrator login works", admin_login.status_code == 200)
+        unknown_login = client.post("/auth/login", data={
+            "username": "missing-user@example.test", "password": "same-incorrect-password",
+        })
+        incorrect_password = client.post("/auth/login", data={
+            "username": "aigerim@example.com", "password": "same-incorrect-password",
+        })
+        check("unknown email and wrong password return the same public error", unknown_login.status_code == incorrect_password.status_code == 401 and unknown_login.json().get("detail") == incorrect_password.json().get("detail"))
         if student_login.status_code != 200 or admin_login.status_code != 200:
             raise RuntimeError("demo login failed; remaining authenticated checks cannot run")
 
@@ -331,6 +429,14 @@ try:
         check("student cannot list admin enrollments", client.get("/enrollments", headers=student_headers).status_code == 403)
         student_graph = client.post("/graphql", json={"query": f'{{ student(id: "{own_id}") {{ name email }} }}'}, headers=student_headers)
         check("GraphQL allows the student's own profile", student_graph.status_code == 200 and not student_graph.json().get("errors"))
+        deep_query = "{ student(id: \"" + str(own_id) + "\") { enrollments { student { enrollments { student { enrollments { id } } } } } } }"
+        deep_graph = client.post("/graphql", json={"query": deep_query}, headers=student_headers)
+        check("GraphQL rejects query depth above five", bool(deep_graph.json().get("errors")))
+        alias_query = "{ " + " ".join(
+            f'a{i}: course(id: "modern-frontend") {{ id }}' for i in range(1, 13)
+        ) + " }"
+        alias_graph = client.post("/graphql", json={"query": alias_query}, headers=student_headers)
+        check("GraphQL rejects more than ten aliases", bool(alias_graph.json().get("errors")))
         other_graph = client.post("/graphql", json={"query": f'{{ student(id: "{own_id + 1}") {{ name }} }}'}, headers=student_headers)
         check("GraphQL denies another student's profile", bool(other_graph.json().get("errors")))
         protected_enrollments = client.post("/graphql", json={
@@ -344,10 +450,11 @@ try:
         initial_progress = client.get("/courses/modern-frontend/progress", headers=student_headers)
         check("seeded student has partial lesson progress", initial_progress.status_code == 200 and 0 < initial_progress.json().get("percent", 0) < 100)
 
-        ws_ping, ws_single_use, ws_limits = test_websockets(client, student_headers)
+        ws_ping, ws_single_use, ws_limits, ws_messages = test_websockets(client, student_headers)
         check("WebSocket returns ping/pong", ws_ping)
         check("WebSocket tickets are single-use", ws_single_use)
         check("WebSocket rejects foreign Origin and a sixth connection", ws_limits)
+        check("WebSocket rejects non-ping and over-1-KiB messages", ws_messages)
         check("guest like mutation returns 401", client.post("/courses/modern-frontend/like").status_code == 401)
         check("student cannot create courses", client.post("/courses", json={
             "id": "student-blocked", "title": "Blocked Course", "description": "No", "credits": 1, "level": "beginner",
@@ -359,6 +466,7 @@ try:
         course_ids: list[str] = []
         enrollment_id: int | None = None
         certificate_code: str | None = None
+        tag_id: int | None = None
         course_data = {
             "id": course_id, "title": "Smoke Course", "description": "Temporary check course", "credits": 1,
             "level": "beginner",
@@ -371,9 +479,32 @@ try:
             check("duplicate course ID conflicts", client.post("/courses", json=course_data, headers=admin_headers).status_code == 409)
             edited_course = client.put(f"/courses/{course_id}", json={"title": "Updated Smoke Course"}, headers=admin_headers)
             check("admin updates a course", edited_course.status_code == 200 and edited_course.json().get("title") == "Updated Smoke Course")
+            tag_slug = f"check-{suffix}"
+            denied_tag = client.post("/tags", json={"slug": tag_slug, "name": "Check topic"}, headers=student_headers)
+            tag = client.post("/tags", json={"slug": tag_slug, "name": "Check topic"}, headers=admin_headers)
+            if tag.status_code == 201:
+                tag_id = tag.json().get("id")
+            assigned_tags = client.put(f"/courses/{course_id}/tags", json=[tag_slug], headers=admin_headers)
+            tagged_course = client.get(f"/courses/{course_id}")
+            tagged_rows = client.get("/courses", params={"tag": tag_slug}).json()
+            check("only admins manage course tags", denied_tag.status_code == 403 and tag.status_code == 201 and assigned_tags.status_code == 200)
+            check("course tag appears in detail and topic filter", tag_id is not None and tag_slug in tagged_course.json().get("tags", []) and any(row.get("id") == course_id for row in tagged_rows))
+            check("catalog semantic text filter finds course words", any(row.get("id") == course_id for row in client.get("/courses", params={"q": "Updated Smoke"}).json()))
+            admin_analytics = client.get("/admin/analytics", headers=admin_headers)
+            student_analytics = client.get("/admin/analytics", headers=student_headers)
+            check("admin analytics are available and access-controlled", admin_analytics.status_code == 200 and admin_analytics.json().get("courses") >= 1 and student_analytics.status_code == 403)
             bad_course = client.post("/courses", json={**course_data, "id": "Bad ID"}, headers=admin_headers)
             check("invalid course slug is rejected", bad_course.status_code == 422)
+            injection = client.get("/courses", params={"level": "' OR '1'='1", "sort": "title"})
+            injection_login = client.post("/auth/login", data={
+                "username": "' OR '1'='1", "password": "not-a-real-password",
+            })
+            check("SQL-injection strings are rejected or treated as data", injection.status_code == 422 and injection_login.status_code == 401)
             check("student cannot edit a course", client.put(f"/courses/{course_id}", json={"title": "Denied Course"}, headers=student_headers).status_code == 403)
+            xss_description = '<script>alert("WEB-FINAL-XSS")</script>'
+            xss_update = client.put(f"/courses/{course_id}", json={"description": xss_description}, headers=admin_headers)
+            xss_page = httpx.get(f"{WEB}/courses/{course_id}", timeout=20)
+            check("course descriptions render as escaped text", xss_update.status_code == 200 and "&lt;script&gt;" in xss_page.text and '<script>alert("WEB-FINAL-XSS")' not in xss_page.text)
             unrecorded_progress = client.get(f"/courses/{course_id}/progress", headers=student_headers)
             check("unrecorded student sees zero progress", unrecorded_progress.status_code == 200
                   and unrecorded_progress.json().get("percent") == 0
@@ -387,6 +518,12 @@ try:
             check("favorite state belongs to the student", client.get(f"/favorites/{course_id}", headers=student_headers).json().get("favorited") is True)
             check("admin cannot edit student favorites", client.post(f"/favorites/{course_id}", headers=admin_headers).status_code == 403)
             check("student removes a favorite", client.delete(f"/favorites/{course_id}", headers=student_headers).status_code == 204)
+            likes_before = client.get(f"/courses/{course_id}").json().get("likes", -2)
+            like_once = client.post(f"/courses/{course_id}/like", headers=student_headers)
+            like_twice = client.post(f"/courses/{course_id}/like", headers=student_headers)
+            like_state = client.get(f"/courses/{course_id}/like", headers=student_headers)
+            check("a course gets at most one like per account", like_once.status_code == 200 and like_twice.status_code == 200 and like_state.json().get("liked") is True and like_state.json().get("likes") == likes_before + 1)
+            check("student can remove the course like", client.delete(f"/courses/{course_id}/like", headers=student_headers).status_code == 200 and client.get(f"/courses/{course_id}").json().get("likes") == likes_before)
 
             lesson = client.post(f"/courses/{course_id}/lessons", json={
                 "position": 1, "title": "Sample lesson", "durationSeconds": 30, "isPreview": False,
@@ -420,15 +557,38 @@ try:
                     **admin_headers, "Content-Type": "video/mp4",
                 }, timeout=90)
                 check("upload byte limit returns 413", oversize.status_code == 413)
-                valid_mp4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 128
+                valid_mp4 = make_video("mp4")
                 upload = client.put(f"/lessons/{lesson_id}/video", content=valid_mp4, headers={
                     **admin_headers, "Content-Type": "application/octet-stream",
                     "Content-Disposition": "attachment; filename=../../x.mp4",
                 })
-                check("admin uploads signature-checked MP4", upload.status_code == 200 and "video_path" not in upload.text)
+                check("admin uploads signature-checked MP4", upload.status_code == 200 and upload.json().get("videoStatus") == "processing" and "video_path" not in upload.text)
+                check("upload ignores the client-supplied filename", upload.status_code == 200 and "../../x.mp4" not in upload.text and "video_path" not in upload.text)
+                processed_mp4 = wait_until_video_ready(client, lesson_id, admin_headers)
+                mp4_poster = client.get(f"/lessons/{lesson_id}/poster", headers=admin_headers)
+                check("MP4 processing probes duration, codec, and poster", processed_mp4.get("videoStatus") == "ready" and processed_mp4.get("videoCodec") and processed_mp4.get("durationSeconds", 0) >= 10 and processed_mp4.get("hasPoster") is True)
+                check("lesson poster is protected and returned as JPEG", mp4_poster.status_code == 200 and mp4_poster.headers.get("content-type") == "image/jpeg" and client.get(f"/lessons/{lesson_id}/poster").status_code == 401)
+                valid_webm = make_video("webm")
+                webm_upload = client.put(f"/lessons/{lesson_id}/video", content=valid_webm, headers={
+                    **admin_headers, "Content-Type": "video/mp4",
+                    "Content-Disposition": "attachment; filename=../../x.webm",
+                })
+                webm_info = wait_until_video_ready(client, lesson_id, admin_headers)
+                admin_after_webm = client.get(f"/courses/{course_id}/lessons", headers=admin_headers).json()
+                webm_list_info = next((row for row in admin_after_webm if row.get("id") == lesson_id), {})
+                check("admin upload detects and processes WebM from its signature", webm_upload.status_code == 200 and webm_upload.json().get("videoStatus") == "processing" and webm_info.get("videoStatus") == "ready" and webm_list_info.get("videoType") == "webm")
+                check("WebM upload response hides the client filename and disk path", webm_upload.status_code == 200 and "../../x.webm" not in webm_upload.text and "video_path" not in webm_upload.text)
                 public_after_upload = client.get(f"/courses/{course_id}/lessons").json()
                 check("public list excludes private video metadata", len(public_after_upload) == 1 and "hasVideo" not in public_after_upload[0] and "description" not in public_after_upload[0])
                 check("student without enrollment cannot view lesson", client.get(f"/lessons/{lesson_id}", headers=student_headers).status_code == 403)
+                check("unenrolled student cannot query lesson assistant", client.post(f"/lessons/{lesson_id}/ask", json={"question": "What is in this lesson?"}, headers=student_headers).status_code == 403)
+
+                transcript = "WEBVTT\n\n00:00:00.000 --> 00:00:06.000\nReact useEffect synchronizes a component with external systems and runs cleanup before setup.\n\n00:00:06.000 --> 00:00:12.000\nA dependency array controls when useEffect runs again."
+                transcript_saved = client.put(f"/lessons/{lesson_id}/transcript", json={"vtt": transcript}, headers=admin_headers)
+                transcript_read = client.get(f"/lessons/{lesson_id}/transcript", headers=admin_headers)
+                invalid_transcript = client.put(f"/lessons/{lesson_id}/transcript", json={"vtt": "not WebVTT"}, headers=admin_headers)
+                check("admin can save and edit a timed WebVTT transcript", transcript_saved.status_code == 200 and transcript_saved.json().get("chunks") == 2 and transcript_read.status_code == 200 and "00:00:06.000 --> 00:00:12.000" in transcript_read.json().get("vtt", ""))
+                check("invalid lesson transcripts and student transcript access are rejected", invalid_transcript.status_code == 422 and client.get(f"/lessons/{lesson_id}/transcript", headers=student_headers).status_code == 403)
 
                 enrollment = client.post("/enrollments", json={
                     "courseId": course_id, "studentId": own_id,
@@ -440,15 +600,33 @@ try:
                         "courseId": course_id, "studentId": own_id,
                     }, headers=student_headers).status_code == 409)
                     check("enrolled student reads lesson", client.get(f"/lessons/{lesson_id}", headers=student_headers).status_code == 200)
+                    initial_position = client.get(f"/lessons/{lesson_id}/position", headers=student_headers)
+                    saved_position = client.put(f"/lessons/{lesson_id}/position", json={"positionSeconds": 8}, headers=student_headers)
+                    resumed_position = client.get(f"/lessons/{lesson_id}/position", headers=student_headers)
+                    check("student playback resumes from saved lesson position", initial_position.status_code == 200 and initial_position.json().get("positionSeconds") == 0 and saved_position.status_code == 200 and resumed_position.json().get("positionSeconds") == 8)
                     video_range = client.get(f"/lessons/{lesson_id}/video", headers={
                         **student_headers, "Range": "bytes=0-9",
                     })
-                    check("video supports partial Range", video_range.status_code == 206 and len(video_range.content) == 10)
+                    check("WebM video supports partial Range", video_range.status_code == 206 and len(video_range.content) == 10 and video_range.headers.get("content-type") == "video/webm")
                     check("video is private and no-store", "no-store" in video_range.headers.get("cache-control", "") and video_range.headers.get("accept-ranges") == "bytes")
                     invalid_range = client.get(f"/lessons/{lesson_id}/video", headers={
-                        **student_headers, "Range": "bytes=999-",
+                        **student_headers, "Range": "bytes=999999999-",
                     })
                     check("invalid video Range returns 416", invalid_range.status_code == 416 and "bytes */" in invalid_range.headers.get("content-range", ""))
+                    lesson_answer = client.post(f"/lessons/{lesson_id}/ask", json={"question": "When does useEffect run again?"}, headers=student_headers)
+                    check("lesson assistant answers from transcript with timed citations", lesson_answer.status_code == 200 and bool(lesson_answer.json().get("answer")) and bool(lesson_answer.json().get("citations")) and lesson_answer.json()["citations"][0].get("startSeconds") is not None)
+                    review_denied = client.put(f"/courses/{course_id}/reviews/me", json={"rating": 5, "body": "A clear and useful course."}, headers=ai_student_headers)
+                    review_saved = client.put(f"/courses/{course_id}/reviews/me", json={"rating": 5, "body": "A clear and useful course."}, headers=student_headers)
+                    review_detail = client.get(f"/courses/{course_id}/reviews/me", headers=student_headers)
+                    review_list = client.get(f"/courses/{course_id}/reviews")
+                    review_course = client.get(f"/courses/{course_id}")
+                    check("only enrolled students can write a course rating", review_denied.status_code == 403 and review_saved.status_code == 200 and review_detail.status_code == 200)
+                    check("course rating and public review are included in the catalog", review_list.status_code == 200 and len(review_list.json()) == 1 and review_course.json().get("ratingCount") == 1 and review_course.json().get("ratingAverage") == 5)
+                    review_id = review_saved.json().get("id") if review_saved.status_code == 200 else -1
+                    hidden_review = client.patch(f"/reviews/{review_id}/visibility", params={"is_hidden": "true"}, headers=admin_headers)
+                    moderated_list = client.get(f"/courses/{course_id}/reviews")
+                    shown_review = client.patch(f"/reviews/{review_id}/visibility", params={"is_hidden": "false"}, headers=admin_headers)
+                    check("admin can hide and restore a course review", hidden_review.status_code == 200 and hidden_review.json().get("isHidden") is True and moderated_list.status_code == 200 and moderated_list.json() == [] and shown_review.status_code == 200 and shown_review.json().get("isHidden") is False)
                     progress = client.put(f"/lessons/{lesson_id}/progress", json={"completed": True}, headers=student_headers)
                     check("student marks lesson complete", progress.status_code == 200 and progress.json().get("completed") is True)
                     summary = client.get(f"/courses/{course_id}/progress", headers=student_headers)
@@ -468,6 +646,11 @@ try:
                     mine = client.get("/certificates/me", headers=student_headers)
                     check("student can find the issued certificate in their account",
                           mine.status_code == 200 and any(item.get("code") == certificate_code for item in mine.json()))
+                    pdf = client.get(f"/certificates/{certificate_code}/pdf") if certificate_code else None
+                    admin_certificates = client.get("/admin/certificates", headers=admin_headers)
+                    revoke_denied = client.post(f"/certificates/{certificate_code}/revoke", headers=student_headers) if certificate_code else None
+                    check("certificate PDF is downloadable and admin can review the register", pdf is not None and pdf.status_code == 200 and pdf.content.startswith(b"%PDF") and admin_certificates.status_code == 200 and any(item.get("code") == certificate_code for item in admin_certificates.json()))
+                    check("students cannot revoke course certificates", revoke_denied is not None and revoke_denied.status_code == 403)
                     check("invalid certificate code returns 404",
                           client.get("/certificates/not-a-real-code").status_code == 404)
                     cleared = client.put(f"/lessons/{lesson_id}/progress", json={"completed": False}, headers=student_headers)
@@ -475,6 +658,9 @@ try:
                     check("issued certificate remains verifiable after progress is cleared",
                           certificate_code is not None
                           and client.get(f"/certificates/{certificate_code}").status_code == 200)
+                    revoked = client.post(f"/certificates/{certificate_code}/revoke", headers=admin_headers) if certificate_code else None
+                    mine_after_revoke = client.get("/certificates/me", headers=student_headers)
+                    check("admin revocation invalidates public and student certificate access", revoked is not None and revoked.status_code == 200 and mine_after_revoke.status_code == 200 and all(item.get("code") != certificate_code for item in mine_after_revoke.json()) and client.get(f"/certificates/{certificate_code}").status_code == 404 and client.get(f"/certificates/{certificate_code}/pdf").status_code == 404)
                     canceled = client.delete(f"/enrollments/{enrollment_id}", headers=student_headers)
                     check("student cancels own enrollment", canceled.status_code == 204)
                     enrollment_id = None
@@ -560,6 +746,8 @@ try:
                 client.delete(f"/courses/{temp_id}", headers=admin_headers)
             for course_to_delete in course_ids:
                 client.delete(f"/courses/{course_to_delete}", headers=admin_headers)
+            if tag_id is not None:
+                client.delete(f"/tags/{tag_id}", headers=admin_headers)
             if certificate_code:
                 check("deleting the source course invalidates its certificate",
                       client.get(f"/certificates/{certificate_code}").status_code == 404)

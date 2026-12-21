@@ -1,6 +1,10 @@
 import { API_URL } from "@/lib/api";
 import { readToken } from "@/lib/session";
 import { sameOriginFailure } from "@/lib/origin";
+import { proxyAuthenticated } from "@/lib/bff";
+export function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  return context.params.then(({ id }) => proxyAuthenticated(request, `/lessons/${encodeURIComponent(id)}`));
+}
 async function send(request: Request, context: { params: Promise<{ id: string }> }, method: string) {
   const rejected = sameOriginFailure(request); if (rejected) return rejected;
   const token = await readToken(); if (!token) return Response.json({ detail: "Authentication required" }, { status: 401 });

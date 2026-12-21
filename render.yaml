@@ -1,0 +1,66 @@
+services:
+  - type: web
+    name: webfinal-course-api
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: course-catalog-api
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: webfinal-course-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: FRONTEND_ORIGIN
+        fromService:
+          name: webfinal-course-web
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: GRAPHQL_INTROSPECTION
+        value: "false"
+      - key: AI_MODE
+        value: mock
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+
+  - type: web
+    name: webfinal-course-web
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: course-catalog
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: API_URL
+        fromService:
+          name: webfinal-course-api
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: NEXT_PUBLIC_WS_URL
+        fromService:
+          name: webfinal-course-api
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+
+databases:
+  - name: webfinal-course-db
+    databaseName: course_catalog
+    user: course_catalog
+    plan: free
+    region: singapore
+    postgresMajorVersion: "18"
+    ipAllowList: []

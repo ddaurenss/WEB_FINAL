@@ -9,6 +9,9 @@ export type Course = {
   lessonsCount: number;
   durationSeconds: number;
   enrolledCount: number;
+  ratingAverage: number;
+  ratingCount: number;
+  tags: string[];
 };
 
 export type Enrollment = { id: number; courseId: string; studentName: string };

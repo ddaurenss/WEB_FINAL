@@ -3,13 +3,34 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-type Lesson = { id: number; position: number; title: string; description?: string; durationSeconds: number; isPreview: boolean; hasVideo?: boolean; videoType?: string | null; videoSize?: number | null };
+type Lesson = {
+  id: number;
+  position: number;
+  title: string;
+  description?: string;
+  durationSeconds: number;
+  isPreview: boolean;
+  hasVideo?: boolean;
+  videoType?: string | null;
+  videoSize?: number | null;
+  videoStatus?: "draft" | "processing" | "ready" | "failed";
+  videoCodec?: string | null;
+  hasPoster?: boolean;
+};
 type ApiProblem = { detail?: string; title?: string };
+type Transcript = { lessonId: number; chunks: number; vtt: string };
 const maximumBytes = Number(process.env.NEXT_PUBLIC_MAX_VIDEO_MB ?? "50") * 1024 * 1024;
 
 async function messageFrom(response: Response) {
   const body = await response.json().catch(() => ({})) as ApiProblem;
   return body.detail ?? body.title ?? `Ошибка ${response.status}`;
+}
+
+function videoStatus(lesson: Lesson) {
+  if (lesson.videoStatus === "processing") return "Обрабатывается: проверяем ролик и создаём постер…";
+  if (lesson.videoStatus === "failed") return "Ошибка обработки · загрузите видео повторно";
+  if (lesson.hasVideo) return `Видео ${lesson.videoType?.toUpperCase() ?? "готово"}${lesson.videoCodec ? ` · ${lesson.videoCodec}` : ""} · ${Math.max(1, Math.round((lesson.videoSize ?? 0) / 1024))} КБ`;
+  return "Черновик · видео не загружено";
 }
 
 export function AdminLessons({ courseId, initial }: { courseId: string; initial: Lesson[] }) {
@@ -18,6 +39,9 @@ export function AdminLessons({ courseId, initial }: { courseId: string; initial:
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState<number | null>(null);
+  const [transcriptOpen, setTranscriptOpen] = useState<number[]>([]);
+  const [transcripts, setTranscripts] = useState<Record<number, string>>({});
+  const [transcriptBusy, setTranscriptBusy] = useState<number | null>(null);
   const router = useRouter();
 
   async function create(formData: FormData) {
@@ -34,8 +58,9 @@ export function AdminLessons({ courseId, initial }: { courseId: string; initial:
       const response = await fetch(`/api/admin/courses/${encodeURIComponent(courseId)}/lessons`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       if (!response.ok) throw new Error(await messageFrom(response));
       const created = await response.json() as Lesson;
-      setLessons((current) => [...current, { ...created, ...payload, hasVideo: false }].sort((a, b) => a.position - b.position));
-      setNotice("Урок создан. Теперь можно отдельно загрузить видео.");
+      const createdLesson: Lesson = { ...created, ...payload, hasVideo: false, videoStatus: "draft" };
+      setLessons((current) => [...current, createdLesson].sort((a, b) => a.position - b.position));
+      setNotice("Урок создан. Загрузите видео, чтобы опубликовать его в каталоге.");
       router.refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось создать урок"); }
     finally { setBusy(false); }
@@ -67,12 +92,73 @@ export function AdminLessons({ courseId, initial }: { courseId: string; initial:
     try {
       const response = await fetch(`/api/lessons/${lessonId}/video-upload`, { method: "PUT", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
       if (!response.ok) throw new Error(await messageFrom(response));
-      const result = await response.json() as { videoSize: number };
-      setLessons((current) => current.map((item) => item.id === lessonId ? { ...item, hasVideo: true, videoType: file.type.endsWith("webm") ? "webm" : "mp4", videoSize: result.videoSize } : item));
-      setNotice("Видео загружено. При ошибке файл можно выбрать и отправить повторно.");
-      router.refresh();
+      const result = await response.json() as { videoSize: number; videoStatus?: string };
+      setLessons((current) => current.map((item) => item.id === lessonId ? { ...item, hasVideo: false, videoStatus: "processing", videoSize: result.videoSize, videoType: file.type.endsWith("webm") ? "webm" : "mp4" } : item));
+      setNotice("Видео загружено. Проверяю готовность ролика и постера…");
+
+      let finalStatus: Lesson["videoStatus"] = "processing";
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const statusResponse = await fetch(`/api/admin/lessons/${lessonId}`, { cache: "no-store" });
+        if (!statusResponse.ok) throw new Error(await messageFrom(statusResponse));
+        const updated = await statusResponse.json() as Lesson;
+        finalStatus = updated.videoStatus ?? (updated.hasVideo ? "ready" : "failed");
+        setLessons((current) => current.map((item) => item.id === lessonId ? { ...item, ...updated } : item));
+        if (finalStatus !== "processing") break;
+      }
+      if (finalStatus === "ready") {
+        setNotice("Видео обработано: оно доступно в уроке, а постер создан.");
+        router.refresh();
+      } else if (finalStatus === "failed") {
+        setError("Видео не удалось обработать. Проверьте файл и загрузите его повторно.");
+      } else {
+        setNotice("Обработка всё ещё идёт. Обновите страницу через минуту, чтобы увидеть результат.");
+      }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Загрузка не удалась. Выберите файл и попробуйте снова."); }
     finally { setUploading(null); }
+  }
+
+  async function toggleTranscript(lessonId: number) {
+    if (transcriptOpen.includes(lessonId)) {
+      setTranscriptOpen((current) => current.filter((id) => id !== lessonId));
+      return;
+    }
+    setTranscriptOpen((current) => [...current, lessonId]);
+    if (transcripts[lessonId] !== undefined) return;
+    setTranscriptBusy(lessonId); setError("");
+    try {
+      const response = await fetch(`/api/admin/lessons/${lessonId}/transcript`, { cache: "no-store" });
+      if (!response.ok) throw new Error(await messageFrom(response));
+      const result = await response.json() as Transcript;
+      setTranscripts((current) => ({ ...current, [lessonId]: result.vtt }));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось загрузить расшифровку"); }
+    finally { setTranscriptBusy(null); }
+  }
+
+  async function saveTranscript(lessonId: number) {
+    setTranscriptBusy(lessonId); setError(""); setNotice("");
+    try {
+      const response = await fetch(`/api/admin/lessons/${lessonId}/transcript`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vtt: transcripts[lessonId] ?? "" }),
+      });
+      if (!response.ok) throw new Error(await messageFrom(response));
+      const result = await response.json() as { chunks: number };
+      setNotice(`Расшифровка сохранена: ${result.chunks} фрагм. Помощник урока теперь может отвечать с таймкодами.`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось сохранить расшифровку"); }
+    finally { setTranscriptBusy(null); }
+  }
+
+  async function removeTranscript(lessonId: number) {
+    if (!window.confirm("Удалить расшифровку? Помощник больше не сможет отвечать по тексту урока.")) return;
+    setTranscriptBusy(lessonId); setError("");
+    try {
+      const response = await fetch(`/api/admin/lessons/${lessonId}/transcript`, { method: "DELETE" });
+      if (!response.ok) throw new Error(await messageFrom(response));
+      setTranscripts((current) => ({ ...current, [lessonId]: "" }));
+      setNotice("Расшифровка удалена.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось удалить расшифровку"); }
+    finally { setTranscriptBusy(null); }
   }
 
   async function remove(lesson: Lesson) {
@@ -95,13 +181,13 @@ export function AdminLessons({ courseId, initial }: { courseId: string; initial:
       <label className="sm:col-span-2">Описание<textarea name="description" maxLength={2000} className="mt-1 w-full rounded border p-2" /></label>
       <label>Длительность, секунд<input name="durationSeconds" type="number" min="1" max="21600" defaultValue="300" required className="mt-1 w-full rounded border p-2" /></label>
       <label className="flex items-center gap-2 self-end"><input type="checkbox" name="isPreview" /> Превью для вошедших гостей</label>
-      <button type="submit" disabled={busy} className="rounded bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy ? "Сохраняем…" : "Создать урок"}</button>
+      <button type="submit" disabled={busy || uploading !== null} className="rounded bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy ? "Сохраняем…" : "Создать урок"}</button>
     </form>
     {notice && <p role="status" className="text-sm text-green-800">{notice}</p>}
     {error && <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {lessons.length ? <ol className="space-y-3">
       {lessons.map((lesson) => <li key={lesson.id} className="rounded-xl border bg-white p-4 sm:p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold">{lesson.position}. {lesson.title}</h3><span className="text-sm text-zinc-500">{lesson.hasVideo ? `Видео ${lesson.videoType?.toUpperCase() ?? "готово"} · ${Math.max(1, Math.round((lesson.videoSize ?? 0) / 1024))} КБ` : "Черновик · видео не загружено"}{lesson.isPreview && " · превью"}</span></div>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold">{lesson.position}. {lesson.title}</h3><span className={`text-sm ${lesson.videoStatus === "failed" ? "text-red-700" : "text-zinc-500"}`}>{videoStatus(lesson)}{lesson.isPreview && " · превью"}</span></div>
         <form action={(formData) => save(lesson.id, formData)} className="grid gap-3 sm:grid-cols-2">
           <label>Позиция<input name="position" type="number" min="1" max="10000" defaultValue={lesson.position} required className="mt-1 w-full rounded border p-2" /></label>
           <label>Название<input name="title" minLength={3} maxLength={120} defaultValue={lesson.title} required className="mt-1 w-full rounded border p-2" /></label>
@@ -113,9 +199,20 @@ export function AdminLessons({ courseId, initial }: { courseId: string; initial:
         </form>
         <form action={(formData) => upload(lesson.id, formData)} className="mt-4 flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-end">
           <label className="flex-1 text-sm font-semibold">{lesson.hasVideo ? "Заменить видео" : "Загрузить видео"} · до {Math.round(maximumBytes / (1024 * 1024))} МБ<input name="video" type="file" accept="video/mp4,video/webm,.mp4,.webm" required className="mt-1 block w-full text-sm" /></label>
-          <button type="submit" disabled={busy || uploading !== null} className="rounded bg-zinc-800 px-4 py-2 font-semibold text-white disabled:opacity-50">{uploading === lesson.id ? "Загружаем…" : "Отправить видео"}</button>
+          <button type="submit" disabled={busy || uploading !== null} className="rounded bg-zinc-800 px-4 py-2 font-semibold text-white disabled:opacity-50">{uploading === lesson.id ? "Обрабатываем…" : "Отправить видео"}</button>
         </form>
-        {lesson.hasVideo && <video controls preload="metadata" playsInline aria-label={`Предпросмотр урока: ${lesson.title}`} className="mt-4 aspect-video w-full max-w-xl rounded-lg bg-black" src={`/api/lessons/${lesson.id}/video`} />}
+        {lesson.hasVideo && <video controls preload="metadata" playsInline poster={lesson.hasPoster ? `/api/lessons/${lesson.id}/poster` : undefined} aria-label={`Предпросмотр урока: ${lesson.title}`} className="mt-4 aspect-video w-full max-w-xl rounded-lg bg-black" src={`/api/lessons/${lesson.id}/video`} />}
+        <div className="mt-4 border-t pt-3">
+          <button type="button" onClick={() => void toggleTranscript(lesson.id)} className="text-sm font-semibold text-red-800 underline">{transcriptOpen.includes(lesson.id) ? "Скрыть расшифровку и AI-помощник" : "Настроить расшифровку и AI-помощник"}</button>
+          {transcriptOpen.includes(lesson.id) && <div className="mt-3 space-y-3">
+            <p className="text-sm text-zinc-600">Вставьте текст WebVTT с таймкодами. Например: WEBVTT, пустая строка, затем <code>00:00:12.000 --&gt; 00:00:18.000</code> и текст фрагмента. Помощник ищет ответы только в этой расшифровке.</p>
+            <label className="block text-sm font-semibold">Расшифровка WebVTT<textarea value={transcripts[lesson.id] ?? ""} onChange={(event) => setTranscripts((current) => ({ ...current, [lesson.id]: event.target.value }))} rows={10} maxLength={200000} disabled={transcriptBusy === lesson.id} placeholder="WEBVTT\n\n00:00:00.000 --> 00:00:08.000\nТекст первого фрагмента" className="mt-1 w-full rounded-lg border p-3 font-mono text-xs disabled:opacity-60" /></label>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => void saveTranscript(lesson.id)} disabled={transcriptBusy === lesson.id} className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{transcriptBusy === lesson.id ? "Загружаем…" : "Сохранить расшифровку"}</button>
+              <button type="button" onClick={() => void removeTranscript(lesson.id)} disabled={transcriptBusy === lesson.id} className="rounded-lg border px-4 py-2 text-sm font-semibold disabled:opacity-50">Удалить</button>
+            </div>
+          </div>}
+        </div>
       </li>)}
     </ol> : <p className="rounded-xl border bg-white p-5 text-zinc-600">Уроков пока нет. Создайте первый урок выше.</p>}
   </div>;

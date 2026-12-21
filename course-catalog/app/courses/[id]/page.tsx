@@ -8,6 +8,7 @@ import { CourseLiveCounters } from "@/components/CourseLiveCounters";
 import { FavoriteButton } from "@/components/FavoriteButton";
 import { readToken } from "@/lib/session";
 import { CertificateCard, type Certificate } from "@/components/CertificateCard";
+import { CourseReviews } from "@/components/CourseReviews";
 
 type Lesson = { id: number; position: number; title: string; durationSeconds: number; isPreview: boolean };
 type Progress = { completedLessonIds: number[]; completedLessons: number; totalLessons: number; percent: number; nextLessonId: number | null; certificate: Certificate | null };
@@ -64,9 +65,11 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
           <h1 className="text-3xl font-black tracking-tight text-zinc-900">{course.title}</h1>
           <p className="leading-relaxed text-zinc-600">{course.description}</p>
           <p className="text-sm text-zinc-600">{course.lessonsCount} видеоуроков · {totalMinutes} мин. · {course.credits} кредитов</p>
+          <p className="text-sm font-semibold text-amber-700">★ {course.ratingAverage.toFixed(1)} из 5 · {course.ratingCount} отзывов</p>
+          {course.tags.length > 0 && <ul aria-label="Темы курса" className="flex flex-wrap gap-2">{course.tags.map((tag) => <li key={tag} className="rounded-full border border-red-100 bg-red-50 px-3 py-1 text-xs font-semibold text-red-800">{tag}</li>)}</ul>}
         </div>
         <div className="flex flex-col items-end gap-2">
-          <LikeButton courseId={course.id} initialLikes={course.likes} />
+          {role !== "admin" && <LikeButton courseId={course.id} initialLikes={course.likes} signedIn={role === "student"} />}
           <FavoriteButton courseId={course.id} />
           <CourseLiveCounters courseId={course.id} likes={course.likes} enrolled={course.enrolledCount} />
         </div>
@@ -104,6 +107,8 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
         })}
       </ol> : <p className="mt-3 text-zinc-600">Для этого курса пока не добавлены видеоуроки.</p>}
     </section>
+
+    <CourseReviews courseId={course.id} canReview={role === "student" && enrollmentId !== null} />
 
     <section className="space-y-3">
       <h2 className="text-xl font-bold">Похожие курсы</h2>

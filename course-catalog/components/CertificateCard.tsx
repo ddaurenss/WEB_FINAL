@@ -8,6 +8,8 @@ export type Certificate = {
   completedLessons: number;
   totalLessons: number;
   issuedAt: string;
+  revokedAt?: string | null;
+  valid?: boolean;
 };
 
 export function CertificateCard({ certificate }: { certificate: Certificate }) {
@@ -20,5 +22,6 @@ export function CertificateCard({ certificate }: { certificate: Certificate }) {
     <Link href={`/verify/${encodeURIComponent(certificate.code)}`} className="mt-3 inline-flex font-semibold text-emerald-900 underline underline-offset-4">
       Открыть проверку сертификата →
     </Link>
+    {certificate.valid !== false && <a href={`/api/certificates/${encodeURIComponent(certificate.code)}/pdf`} className="mt-3 inline-flex font-semibold text-emerald-900 underline underline-offset-4">Скачать PDF</a>}
   </section>;
 }

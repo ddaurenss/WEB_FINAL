@@ -7,7 +7,7 @@ from pathlib import Path
 
 from config import settings
 from db import SessionLocal
-from models import Course, Enrollment, Lesson, LessonProgress, Student, User
+from models import Course, Enrollment, Lesson, LessonProgress, Review, Student, Tag, User
 from security import password_hash
 from sqlalchemy import func, select
 
@@ -89,6 +89,35 @@ LESSONS = {
     ],
 }
 
+TAG_DATA = {
+    "frontend": "Frontend",
+    "backend": "Backend",
+    "api": "API design",
+    "database": "Databases",
+    "security": "Security",
+    "ai": "AI and search",
+    "devops": "DevOps",
+    "testing": "Testing",
+    "accessibility": "Accessibility",
+    "graphql": "GraphQL",
+    "typescript": "TypeScript",
+}
+
+COURSE_TAGS = {
+    "modern-frontend": ["frontend", "typescript", "accessibility"],
+    "backend-fastapi": ["backend", "api", "testing"],
+    "databases-postgresql": ["database", "backend"],
+    "api-design": ["api", "graphql", "backend"],
+    "web-security": ["security", "backend"],
+    "ai-integration": ["ai", "backend"],
+    "typescript-patterns": ["typescript", "frontend", "testing"],
+    "devops-docker": ["devops", "testing"],
+    "graphql-apis": ["graphql", "api", "backend"],
+    "python-testing": ["testing", "backend"],
+    "accessible-ui": ["accessibility", "frontend"],
+    "semantic-search": ["ai", "backend"],
+}
+
 DEMO_STUDENTS = [
     ("aigerim@example.com", "Aigerim Sadykova", "aigerim-demo-pass"),
     ("daniyar@example.com", "Daniyar Akhmetov", "daniyar-demo-pass"),
@@ -146,6 +175,19 @@ with SessionLocal() as db:
                 db.add(User(email=normalized, password_hash=password_hash.hash(password), role="student", student_id=student.id))
 
         db.flush()
+        tag_rows: dict[str, Tag] = {}
+        for slug, name in TAG_DATA.items():
+            tag = db.scalar(select(Tag).where(Tag.slug == slug))
+            if tag is None:
+                tag = Tag(slug=slug, name=name)
+                db.add(tag)
+                db.flush()
+            tag_rows[slug] = tag
+        for course_id, slugs in COURSE_TAGS.items():
+            course = db.get(Course, course_id)
+            if course is not None and not course.tags:
+                course.tags = [tag_rows[slug] for slug in slugs]
+
         for course_id, topics in LESSONS.items():
             for position, (title, description) in enumerate(topics, start=1):
                 lesson = db.scalar(select(Lesson).where(Lesson.course_id == course_id, Lesson.position == position))
@@ -163,6 +205,15 @@ with SessionLocal() as db:
             enrollment = db.scalar(select(Enrollment).where(Enrollment.student_id == student.id, Enrollment.course_id == course_id))
             if enrollment is None:
                 db.add(Enrollment(student_id=student.id, course_id=course_id))
+        db.flush()
+        for email, course_id, rating, body in (
+            ("aigerim@example.com", "modern-frontend", 5, "Clear explanations and a useful project walkthrough."),
+            ("daniyar@example.com", "backend-fastapi", 4, "Good API examples and practical validation tips."),
+        ):
+            student = students[email]
+            review = db.scalar(select(Review).where(Review.student_id == student.id, Review.course_id == course_id))
+            if review is None:
+                db.add(Review(student_id=student.id, course_id=course_id, rating=rating, body=body))
         db.flush()
 
         aigerim = students["aigerim@example.com"]

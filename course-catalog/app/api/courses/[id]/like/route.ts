@@ -1,11 +1,16 @@
-import { API_URL } from "@/lib/api";
-import { readToken } from "@/lib/session";
-import { sameOriginFailure } from "@/lib/origin";
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const rejected = sameOriginFailure(request); if (rejected) return rejected;
-  const token = await readToken();
-  if (!token) return Response.json({ detail: "Authentication required" }, { status: 401 });
+import { proxyAuthenticated } from "@/lib/bff";
+
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
-  const upstream = await fetch(`${API_URL}/courses/${encodeURIComponent(id)}/like`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
-  return new Response(upstream.body, { status: upstream.status, headers: { "Content-Type": upstream.headers.get("content-type") ?? "application/json" } });
+  return proxyAuthenticated(request, `/courses/${encodeURIComponent(id)}/like`);
+}
+
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const { id } = await context.params;
+  return proxyAuthenticated(request, `/courses/${encodeURIComponent(id)}/like`, { method: "POST" });
+}
+
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  const { id } = await context.params;
+  return proxyAuthenticated(request, `/courses/${encodeURIComponent(id)}/like`, { method: "DELETE" });
 }

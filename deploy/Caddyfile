@@ -1,0 +1,8 @@
+{$PUBLIC_HOSTNAME} {
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	@websocket path /ws /ws/*
+	reverse_proxy @websocket api:8000
+
+	reverse_proxy web:3000
+}

@@ -18,11 +18,12 @@ import services
 from auth import CurrentUser, can_access_student, get_optional_user, require_admin
 from auth import router as auth_router
 from config import settings
-from db import get_db
+from db import SessionLocal, get_db
 from embeddings import MODEL as EMBEDDING_MODEL
 from embeddings import content as course_content
 from embeddings import content_hash, embed, similarity
 from fastapi import (
+    BackgroundTasks,
     Depends,
     FastAPI,
     HTTPException,
@@ -33,25 +34,31 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from graphql_api import graphql_app
 from models import (
     Certificate,
     Course,
     CourseEmbedding,
+    CourseLike,
     Enrollment,
     Favorite,
     Lesson,
     LessonProgress,
+    Review,
+    Tag,
     Student,
 )
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from realtime import hub
+from feature_routes import router as features_router
+from video_processing import process_video_file
 from schemas import (
     AskOut,
     CertificateOut,
     CertificateVerificationOut,
     CourseOut,
+    CourseLikeStateOut,
     CourseProgressOut,
     CourseStats,
     EnrollmentDetail,
@@ -76,7 +83,7 @@ from schemas import (
 )
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("course_catalog.ai")
@@ -113,10 +120,18 @@ async def secure_headers(request: Request, call_next):
 SessionDep = Annotated[Session, Depends(get_db)]
 app.include_router(graphql_app, prefix="/graphql")
 app.include_router(auth_router)
+app.include_router(features_router)
 
 @app.on_event("startup")
 async def capture_event_loop():
     hub.loop = asyncio.get_running_loop()
+    pending = []
+    with SessionLocal() as db:
+        pending = db.execute(select(Lesson.id, Lesson.video_key).where(
+            Lesson.video_key.is_not(None), Lesson.video_status.in_(["draft", "processing"]),
+        )).all()
+    for lesson_id, video_key in pending:
+        await asyncio.to_thread(process_video_file, lesson_id, video_key)
 
 @app.post("/ws/ticket", response_model=TicketOut, summary="Issue a one-use WebSocket ticket", responses=PROBLEM_RESPONSES)
 def create_ws_ticket(user: CurrentUser):
@@ -262,7 +277,7 @@ def _complete(system: str, user_content: str) -> str:
     except Exception as exc: raise HTTPException(503, "ai-unavailable: AI service temporarily unavailable") from exc
 
 def _course_vectors(db: Session):
-    courses = db.scalars(select(Course)).all()
+    courses = db.scalars(select(Course).options(selectinload(Course.tags))).all()
     model_name = _embedding_model_name()
     result = []
     for course in courses:
@@ -389,10 +404,11 @@ def list_lessons(course_id: str, db: SessionDep, user: Annotated[object | None, 
     rows = db.scalars(stmt).all()
     if user and user.role == "admin":
         return [{"id": x.id, "courseId": x.course_id, "position": x.position, "title": x.title, "description": x.description,
-                 "durationSeconds": x.duration_seconds, "isPreview": x.is_preview, "hasVideo": bool(x.video_key),
-                 "videoType": x.video_type, "videoSize": x.video_size} for x in rows]
+                 "durationSeconds": x.duration_seconds, "isPreview": x.is_preview, "hasVideo": x.video_status == "ready",
+                 "videoType": x.video_type, "videoSize": x.video_size, "videoStatus": x.video_status,
+                 "videoCodec": x.video_codec, "hasPoster": x.poster_key is not None} for x in rows]
     return [{"id": x.id, "courseId": x.course_id, "position": x.position, "title": x.title, "durationSeconds": x.duration_seconds,
-             "isPreview": x.is_preview} for x in rows if x.video_key]
+             "isPreview": x.is_preview} for x in rows if x.video_status == "ready"]
 
 @app.post("/courses/{course_id}/lessons", status_code=201, response_model=LessonMutationOut, summary="Create a lesson draft", responses=PROBLEM_RESPONSES)
 def create_lesson(course_id: str, data: LessonInput, db: SessionDep, user: CurrentUser):
@@ -407,7 +423,7 @@ def create_lesson(course_id: str, data: LessonInput, db: SessionDep, user: Curre
              "video/mp4": {"schema": {"type": "string", "format": "binary"}},
              "video/webm": {"schema": {"type": "string", "format": "binary"}},
          }}})
-async def upload_video(lesson_id: int, request: Request, db: SessionDep, user: CurrentUser):
+async def upload_video(lesson_id: int, request: Request, background_tasks: BackgroundTasks, db: SessionDep, user: CurrentUser):
     require_admin(user)
     lesson = db.get(Lesson, lesson_id)
     if lesson is None: raise services.ServiceError("LESSON_NOT_FOUND", "Lesson not found")
@@ -438,28 +454,48 @@ async def upload_video(lesson_id: int, request: Request, db: SessionDep, user: C
     extension = content_type
     path = VIDEO_DIR / f"{uuid.uuid4().hex}.{extension}"
     old_path = VIDEO_DIR / lesson.video_key if lesson.video_key else None
+    old_poster = VIDEO_DIR / lesson.poster_key if lesson.poster_key else None
     try:
         temp_path.replace(path)
         lesson.video_key, lesson.video_type, lesson.video_size = path.name, content_type, size
+        lesson.video_status = "processing"
+        lesson.video_codec = None
+        lesson.poster_key = None
         db.commit()
     except Exception:
         path.unlink(missing_ok=True)
         db.rollback()
         raise
     if old_path and old_path != path: old_path.unlink(missing_ok=True)
-    return {"id": lesson_id, "hasVideo": True, "videoSize": size}
+    if old_poster and old_poster != path: old_poster.unlink(missing_ok=True)
+    background_tasks.add_task(process_video_file, lesson_id, path.name)
+    return {"id": lesson_id, "hasVideo": False, "videoSize": size, "videoStatus": "processing"}
+
+
+@app.get("/lessons/{lesson_id}/poster", summary="Stream an authorized lesson poster", responses=PROBLEM_RESPONSES)
+def read_poster(lesson_id: int, db: SessionDep, user: CurrentUser):
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None or lesson.video_status != "ready" or not lesson.poster_key:
+        raise services.ServiceError("VIDEO_NOT_FOUND", "Lesson poster not found")
+    lesson_access(db, lesson, user)
+    path = VIDEO_DIR / lesson.poster_key
+    if not path.is_file():
+        raise services.ServiceError("VIDEO_NOT_FOUND", "Lesson poster not found")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 @app.get("/lessons/{lesson_id}", response_model=LessonOut, response_model_exclude_none=True, summary="Get a lesson after checking access", responses=PROBLEM_RESPONSES)
 def get_lesson(lesson_id: int, db: SessionDep, user: CurrentUser):
     lesson = db.get(Lesson, lesson_id)
     if lesson is None:
         raise services.ServiceError("LESSON_NOT_FOUND", "Lesson not found")
-    if not lesson.video_key and user.role != "admin":
+    if lesson.video_status != "ready" and user.role != "admin":
         raise services.ServiceError("LESSON_NOT_FOUND", "Lesson not found")
     lesson_access(db, lesson, user)
     return {"id": lesson.id, "courseId": lesson.course_id, "position": lesson.position, "title": lesson.title,
             "description": lesson.description, "durationSeconds": lesson.duration_seconds,
-            "isPreview": lesson.is_preview, "hasVideo": bool(lesson.video_key)}
+            "isPreview": lesson.is_preview, "hasVideo": lesson.video_status == "ready",
+            "videoStatus": lesson.video_status, "videoCodec": lesson.video_codec,
+            "hasPoster": lesson.poster_key is not None}
 
 @app.put("/lessons/{lesson_id}", response_model=LessonMutationOut, summary="Update a lesson", responses=PROBLEM_RESPONSES)
 def update_lesson(lesson_id: int, data: LessonUpdate, db: SessionDep, user: CurrentUser):
@@ -474,8 +510,10 @@ def delete_lesson(lesson_id: int, db: SessionDep, user: CurrentUser):
     require_admin(user)
     lesson = db.get(Lesson, lesson_id)
     if lesson is None: raise services.ServiceError("LESSON_NOT_FOUND", "Lesson not found")
+    poster_key = lesson.poster_key
     video_key = services.delete_lesson(db, lesson_id)
     if video_key: (VIDEO_DIR / video_key).unlink(missing_ok=True)
+    if poster_key: (VIDEO_DIR / poster_key).unlink(missing_ok=True)
 
 @app.get("/lessons/{lesson_id}/video", response_class=StreamingResponse,
          summary="Stream an authorized video with byte ranges", responses={**PROBLEM_RESPONSES,
@@ -489,7 +527,7 @@ def delete_lesson(lesson_id: int, db: SessionDep, user: CurrentUser):
              }}})
 def read_video(lesson_id: int, request: Request, db: SessionDep, user: CurrentUser):
     lesson = db.get(Lesson, lesson_id)
-    if lesson is None or not lesson.video_key:
+    if lesson is None or lesson.video_status != "ready" or not lesson.video_key:
         raise services.ServiceError("VIDEO_NOT_FOUND", "Video not found")
     lesson_access(db, lesson, user)
     path = VIDEO_DIR / lesson.video_key
@@ -530,7 +568,7 @@ def read_video(lesson_id: int, request: Request, db: SessionDep, user: CurrentUs
 @app.put("/lessons/{lesson_id}/progress", response_model=ProgressToggleOut, summary="Set or clear lesson completion", responses=PROBLEM_RESPONSES)
 def set_progress(lesson_id: int, data: ProgressInput, db: SessionDep, user: CurrentUser):
     lesson = db.get(Lesson, lesson_id)
-    if lesson is None or not lesson.video_key: raise services.ServiceError("LESSON_NOT_FOUND", "Lesson not found")
+    if lesson is None or lesson.video_status != "ready" or not lesson.video_key: raise services.ServiceError("LESSON_NOT_FOUND", "Lesson not found")
     if user.role != "student" or user.student_id is None: raise HTTPException(403, "Student enrollment required")
     if db.scalar(select(Enrollment.id).where(Enrollment.course_id == lesson.course_id, Enrollment.student_id == user.student_id)) is None:
         raise HTTPException(403, "Student enrollment required")
@@ -542,7 +580,7 @@ def set_progress(lesson_id: int, data: ProgressInput, db: SessionDep, user: Curr
         else:
             item.completed_at = datetime.now(UTC)
     elif not data.completed and item is not None:
-        db.delete(item)
+        item.completed_at = None
     db.commit()
     certificate = ensure_course_certificate(db, user.student_id, lesson.course_id)
     return {"lessonId": lesson_id, "completed": data.completed,
@@ -557,6 +595,8 @@ def certificate_payload(certificate: Certificate) -> dict:
         "completedLessons": certificate.completed_lessons,
         "totalLessons": certificate.total_lessons,
         "issuedAt": certificate.issued_at,
+        "revokedAt": certificate.revoked_at,
+        "valid": certificate.revoked_at is None,
     }
 
 def ensure_course_certificate(db: Session, student_id: int, course_id: str) -> Certificate | None:
@@ -567,7 +607,7 @@ def ensure_course_certificate(db: Session, student_id: int, course_id: str) -> C
         return existing
 
     total = db.scalar(select(func.count(Lesson.id)).where(
-        Lesson.course_id == course_id, Lesson.video_key.is_not(None),
+        Lesson.course_id == course_id, Lesson.video_status == "ready",
     )) or 0
     if total == 0:
         return None
@@ -576,7 +616,7 @@ def ensure_course_certificate(db: Session, student_id: int, course_id: str) -> C
         .join(Lesson, Lesson.id == LessonProgress.lesson_id)
         .where(
             Lesson.course_id == course_id,
-            Lesson.video_key.is_not(None),
+            Lesson.video_status == "ready",
             LessonProgress.student_id == student_id,
             LessonProgress.completed_at.is_not(None),
         )
@@ -617,10 +657,10 @@ def course_progress(course_id: str, db: SessionDep, user: CurrentUser):
     if user.role != "student" or user.student_id is None or db.scalar(select(Enrollment.id).where(Enrollment.course_id == course_id, Enrollment.student_id == user.student_id)) is None:
         return {"courseId": course_id, "completedLessonIds": [], "completedLessons": 0,
                 "totalLessons": 0, "percent": 0, "nextLessonId": None, "certificate": None}
-    total = db.scalar(select(func.count(Lesson.id)).where(Lesson.course_id == course_id, Lesson.video_key.is_not(None))) or 0
-    done = db.scalar(select(func.count(LessonProgress.lesson_id)).join(Lesson, Lesson.id == LessonProgress.lesson_id).where(Lesson.course_id == course_id, Lesson.video_key.is_not(None), LessonProgress.student_id == user.student_id, LessonProgress.completed_at.is_not(None))) if user.student_id else 0
-    ids = db.scalars(select(LessonProgress.lesson_id).join(Lesson, Lesson.id == LessonProgress.lesson_id).where(Lesson.course_id == course_id, LessonProgress.student_id == user.student_id, LessonProgress.completed_at.is_not(None), Lesson.video_key.is_not(None))).all()
-    lesson_ids = db.scalars(select(Lesson.id).where(Lesson.course_id == course_id, Lesson.video_key.is_not(None)).order_by(Lesson.position, Lesson.id)).all()
+    total = db.scalar(select(func.count(Lesson.id)).where(Lesson.course_id == course_id, Lesson.video_status == "ready")) or 0
+    done = db.scalar(select(func.count(LessonProgress.lesson_id)).join(Lesson, Lesson.id == LessonProgress.lesson_id).where(Lesson.course_id == course_id, Lesson.video_status == "ready", LessonProgress.student_id == user.student_id, LessonProgress.completed_at.is_not(None))) if user.student_id else 0
+    ids = db.scalars(select(LessonProgress.lesson_id).join(Lesson, Lesson.id == LessonProgress.lesson_id).where(Lesson.course_id == course_id, LessonProgress.student_id == user.student_id, LessonProgress.completed_at.is_not(None), Lesson.video_status == "ready")).all()
+    lesson_ids = db.scalars(select(Lesson.id).where(Lesson.course_id == course_id, Lesson.video_status == "ready").order_by(Lesson.position, Lesson.id)).all()
     next_id = next((lid for lid in lesson_ids if lid not in set(ids)), None)
     certificate = ensure_course_certificate(db, user.student_id, course_id)
     return {"courseId": course_id, "completedLessonIds": ids, "completedLessons": done or 0, "totalLessons": total,
@@ -632,7 +672,7 @@ def my_certificates(db: SessionDep, user: CurrentUser):
     if user.role != "student" or user.student_id is None:
         raise HTTPException(403, "Student account required")
     return db.scalars(
-        select(Certificate).where(Certificate.student_id == user.student_id).order_by(Certificate.issued_at.desc())
+        select(Certificate).where(Certificate.student_id == user.student_id, Certificate.revoked_at.is_(None)).order_by(Certificate.issued_at.desc())
     ).all()
 
 @app.get("/certificates/{code}", response_model=CertificateVerificationOut, summary="Verify a course certificate by its public code", responses=PROBLEM_RESPONSES)
@@ -641,7 +681,7 @@ def verify_certificate(code: str, db: SessionDep):
     if re.fullmatch(r"WEB-[A-F0-9]{32}", normalized_code) is None:
         raise services.ServiceError("CERTIFICATE_NOT_FOUND", "Certificate not found")
     certificate = db.get(Certificate, normalized_code)
-    if certificate is None:
+    if certificate is None or certificate.revoked_at is not None:
         raise services.ServiceError("CERTIFICATE_NOT_FOUND", "Certificate not found")
     return {**certificate_payload(certificate), "valid": True}
 
@@ -659,22 +699,37 @@ def pagination(page: Annotated[int, Query(ge=1)] = 1,
 
 def course_query():
     lesson_count = select(func.count(Lesson.id)).where(
-        Lesson.course_id == Course.id, Lesson.video_key.is_not(None)).correlate(Course).scalar_subquery()
+        Lesson.course_id == Course.id, Lesson.video_status == "ready").correlate(Course).scalar_subquery()
     duration = select(func.coalesce(func.sum(Lesson.duration_seconds), 0)).where(
-        Lesson.course_id == Course.id, Lesson.video_key.is_not(None)).correlate(Course).scalar_subquery()
+        Lesson.course_id == Course.id, Lesson.video_status == "ready").correlate(Course).scalar_subquery()
     enrolled = select(func.count(Enrollment.id)).where(
         Enrollment.course_id == Course.id).correlate(Course).scalar_subquery()
+    rating_average = select(func.coalesce(func.avg(Review.rating), 0)).where(
+        Review.course_id == Course.id, Review.is_hidden.is_(False)).correlate(Course).scalar_subquery()
+    rating_count = select(func.count(Review.id)).where(
+        Review.course_id == Course.id, Review.is_hidden.is_(False)).correlate(Course).scalar_subquery()
     return select(Course, lesson_count.label("lessons_count"), duration.label("duration_seconds"),
-                  enrolled.label("enrolled_count"))
+                  enrolled.label("enrolled_count"), rating_average.label("rating_average"),
+                  rating_count.label("rating_count")).options(selectinload(Course.tags))
 
 
 def course_output(row):
-    course, lessons_count, duration_seconds, enrolled_count = row
-    return CourseOut.model_validate(course).model_copy(update={
-        "lessons_count": lessons_count,
-        "duration_seconds": duration_seconds,
-        "enrolled_count": enrolled_count,
-    })
+    course, lessons_count, duration_seconds, enrolled_count, rating_average, rating_count = row
+    return CourseOut(
+        id=course.id,
+        title=course.title,
+        description=course.description,
+        credits=course.credits,
+        is_elective=course.is_elective,
+        likes=course.likes,
+        level=course.level,
+        lessons_count=lessons_count,
+        duration_seconds=duration_seconds,
+        enrolled_count=enrolled_count,
+        rating_average=round(float(rating_average), 2),
+        rating_count=rating_count,
+        tags=[tag.slug for tag in course.tags],
+    )
 
 
 @app.get("/courses", response_model=list[CourseOut], summary="List and filter courses")
@@ -682,12 +737,19 @@ def list_courses(db: SessionDep, p: Annotated[dict, Depends(pagination)],
                  response: Response,
                  is_elective: bool | None = None,
                  sort: Literal["popular", "title"] = "popular",
-                 level: Literal["beginner", "intermediate", "advanced"] | None = None):
+                 level: Literal["beginner", "intermediate", "advanced"] | None = None,
+                 tag: str | None = Query(default=None, min_length=2, max_length=64),
+                 q: str | None = Query(default=None, min_length=2, max_length=100)):
     filters = []
     if is_elective is not None:
         filters.append(Course.is_elective == is_elective)
     if level is not None:
         filters.append(Course.level == level)
+    if tag is not None:
+        filters.append(Course.tags.any(Tag.slug == tag.casefold()))
+    if q is not None:
+        pattern = f"%{q.strip()}%"
+        filters.append(Course.title.ilike(pattern) | Course.description.ilike(pattern))
     total = db.scalar(select(func.count(Course.id)).where(*filters)) or 0
     response.headers["X-Total-Count"] = str(total)
     order = (Course.title, Course.id) if sort == "title" else (Course.likes.desc(), Course.id)
@@ -701,14 +763,42 @@ def get_course(course_id: str, db: SessionDep):
         raise services.ServiceError("COURSE_NOT_FOUND", "Course not found")
     return course_output(row)
 
-@app.post("/courses/{course_id}/like", response_model=CourseOut, summary="Like a course", responses=PROBLEM_RESPONSES)
-def like_course(course_id: str, db: SessionDep, user: CurrentUser):
-    services.like_course(db, course_id)
+@app.get("/courses/{course_id}/like", response_model=CourseLikeStateOut, summary="Get the signed-in user's like state", responses=PROBLEM_RESPONSES)
+def like_state(course_id: str, db: SessionDep, user: CurrentUser):
     course = db.get(Course, course_id)
-    assert course is not None
+    if course is None:
+        raise services.ServiceError("COURSE_NOT_FOUND", "Course not found")
+    return {"courseId": course_id, "liked": db.get(CourseLike, (course_id, user.id)) is not None, "likes": course.likes}
+
+
+@app.post("/courses/{course_id}/like", response_model=CourseOut, summary="Like a course once per account", responses=PROBLEM_RESPONSES)
+def like_course(course_id: str, db: SessionDep, user: CurrentUser):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise services.ServiceError("COURSE_NOT_FOUND", "Course not found")
+    if db.get(CourseLike, (course_id, user.id)) is None:
+        db.add(CourseLike(course_id=course_id, user_id=user.id))
+        course.likes += 1
+        db.commit()
+        db.refresh(course)
     hub.emit({"type": "course.liked", "courseId": course.id, "likes": course.likes})
     row = db.execute(course_query().where(Course.id == course_id)).one()
     return course_output(row)
+
+
+@app.delete("/courses/{course_id}/like", response_model=CourseOut, summary="Remove the signed-in user's like", responses=PROBLEM_RESPONSES)
+def unlike_course(course_id: str, db: SessionDep, user: CurrentUser):
+    course = db.get(Course, course_id)
+    if course is None:
+        raise services.ServiceError("COURSE_NOT_FOUND", "Course not found")
+    liked = db.get(CourseLike, (course_id, user.id))
+    if liked is not None:
+        db.delete(liked)
+        course.likes = max(0, course.likes - 1)
+        db.commit()
+        db.refresh(course)
+    hub.emit({"type": "course.updated", "courseId": course.id, "likes": course.likes})
+    return course_output(db.execute(course_query().where(Course.id == course_id)).one())
 
 @app.post("/courses", status_code=201, response_model=CourseOut, summary="Create a course", responses=PROBLEM_RESPONSES)
 def create_course(data: CourseInput, db: SessionDep, user: CurrentUser):
@@ -730,8 +820,10 @@ def update_course(course_id: str, data: CourseUpdate, db: SessionDep, user: Curr
 @app.delete("/courses/{course_id}", status_code=204, summary="Delete an empty course", responses=PROBLEM_RESPONSES)
 def delete_course(course_id: str, db: SessionDep, user: CurrentUser):
     require_admin(user)
+    poster_keys = db.scalars(select(Lesson.poster_key).where(Lesson.course_id == course_id, Lesson.poster_key.is_not(None))).all()
     video_keys = services.delete_course(db, course_id)
     for video_key in video_keys: (VIDEO_DIR / video_key).unlink(missing_ok=True)
+    for poster_key in poster_keys: (VIDEO_DIR / poster_key).unlink(missing_ok=True)
     hub.emit({"type": "course.deleted", "courseId": course_id})
 
 @app.post("/students", response_model=StudentOut, status_code=201, summary="Create a student profile", responses=PROBLEM_RESPONSES)

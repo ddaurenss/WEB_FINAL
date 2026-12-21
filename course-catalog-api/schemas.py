@@ -26,6 +26,9 @@ class CourseOut(CamelModel):
     lessons_count: int = 0
     duration_seconds: int = 0
     enrolled_count: int = 0
+    rating_average: float = 0
+    rating_count: int = 0
+    tags: list[str] = Field(default_factory=list)
 class StudentIn(CamelModel):
     model_config = ConfigDict(alias_generator=to_camel, validate_by_name=True, validate_by_alias=True,
                               from_attributes=True, str_strip_whitespace=True)
@@ -59,6 +62,9 @@ class CourseStats(CamelModel):
 
 class Token(BaseModel):
     access_token: str
+    refresh_token: str
+    expires_in: int
+    refresh_expires_in: int
     token_type: str = "bearer"
 
 class UserOut(BaseModel):
@@ -89,6 +95,9 @@ class RegistrationOut(BaseModel):
     role: str
     student_id: int = Field(alias="studentId")
     access_token: str
+    refresh_token: str
+    expires_in: int
+    refresh_expires_in: int
     token_type: str
 
 class TicketOut(BaseModel):
@@ -105,6 +114,9 @@ class LessonOut(CamelModel):
     has_video: bool | None = None
     video_type: str | None = None
     video_size: int | None = None
+    video_status: str | None = None
+    video_codec: str | None = None
+    has_poster: bool | None = None
 
 class LessonMutationOut(CamelModel):
     id: int
@@ -116,6 +128,7 @@ class VideoUploadOut(CamelModel):
     id: int
     has_video: bool
     video_size: int
+    video_status: str = "processing"
 
 class CertificateOut(CamelModel):
     code: str
@@ -125,6 +138,8 @@ class CertificateOut(CamelModel):
     completed_lessons: int
     total_lessons: int
     issued_at: datetime
+    revoked_at: datetime | None = None
+    valid: bool = True
 
 class CertificateVerificationOut(CertificateOut):
     valid: bool
@@ -156,6 +171,82 @@ class FavoriteCourseOut(CamelModel):
     likes: int
     level: str
     created_at: datetime
+
+class CourseLikeStateOut(CamelModel):
+    course_id: str
+    liked: bool
+    likes: int
+
+class TagOut(CamelModel):
+    id: int
+    slug: str
+    name: str
+
+class TagInput(CamelModel):
+    slug: str = Field(min_length=2, max_length=64, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    name: str = Field(min_length=2, max_length=80)
+
+class ReviewInput(CamelModel):
+    rating: int = Field(ge=1, le=5)
+    body: str = Field(min_length=10, max_length=1000)
+
+class ReviewOut(CamelModel):
+    id: int
+    course_id: str
+    student_name: str
+    rating: int
+    body: str
+    is_hidden: bool
+    created_at: datetime
+    updated_at: datetime
+
+class ReviewStateOut(CamelModel):
+    review: ReviewOut | None = None
+
+class PositionInput(CamelModel):
+    position_seconds: int = Field(ge=0, le=21600)
+
+class PositionOut(CamelModel):
+    lesson_id: int
+    position_seconds: int
+    duration_seconds: int
+
+class AnalyticsCourseOut(CamelModel):
+    course_id: str
+    title: str
+    enrollments: int
+    completed_students: int
+    average_rating: float
+
+class AnalyticsOut(CamelModel):
+    students: int
+    courses: int
+    enrollments: int
+    completed_courses: int
+    average_progress: float
+    courses_by_enrollment: list[AnalyticsCourseOut]
+
+class TranscriptInput(CamelModel):
+    vtt: str = Field(min_length=1, max_length=200_000)
+
+class TranscriptOut(CamelModel):
+    lesson_id: int
+    chunks: int
+    vtt: str
+
+class LessonQuestionInput(CamelModel):
+    question: str = Field(min_length=3, max_length=500)
+
+class LessonCitationOut(CamelModel):
+    start_seconds: int
+    end_seconds: int
+    text: str
+
+class LessonAnswerOut(BaseModel):
+    mode: str
+    model: str
+    answer: str
+    citations: list[LessonCitationOut]
 
 class SearchResultOut(CamelModel):
     course_id: str

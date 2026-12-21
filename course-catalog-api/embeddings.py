@@ -4,7 +4,8 @@ from models import Course
 DIMENSIONS = 512
 MODEL = "mock-hash-bow-v2"
 def content(course: Course) -> str:
-    return f"{course.title}\n{course.description}\n{course.level}"
+    tags = ", ".join(tag.name for tag in getattr(course, "tags", []))
+    return f"{course.title}\n{course.description}\n{course.level}\n{tags}"
 def content_hash(course: Course) -> str:
     return hashlib.sha256(content(course).encode()).hexdigest()
 def embed(text: str, dimensions: int = DIMENSIONS) -> list[float]:

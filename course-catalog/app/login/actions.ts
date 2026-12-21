@@ -32,7 +32,7 @@ export async function login(_state: LoginState, formData: FormData): Promise<Log
     return { error: "Authentication service is unavailable", email };
   }
   if (!response.ok) return { error: "Invalid e-mail or password", email };
-  const data = await response.json() as { access_token: string };
-  await saveToken(data.access_token, Number(process.env.ACCESS_TOKEN_MINUTES ?? "15") * 60);
+  const data = await response.json() as { access_token: string; refresh_token: string; expires_in: number; refresh_expires_in: number };
+  await saveToken(data.access_token, data.expires_in, data.refresh_token, data.refresh_expires_in);
   redirect(nextPath);
 }

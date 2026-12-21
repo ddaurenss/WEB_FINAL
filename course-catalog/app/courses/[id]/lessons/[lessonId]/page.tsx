@@ -6,8 +6,9 @@ import { ProgressToggle } from "./progress-toggle";
 import { EnrollForm } from "@/components/EnrollForm";
 import { CertificateCard, type Certificate } from "@/components/CertificateCard";
 import VideoPlayer from "@/components/VideoPlayer";
+import { LessonAssistant } from "@/components/LessonAssistant";
 
-type Lesson = { id: number; courseId: string; position: number; title: string; description: string; durationSeconds: number; isPreview: boolean; hasVideo: boolean };
+type Lesson = { id: number; courseId: string; position: number; title: string; description: string; durationSeconds: number; isPreview: boolean; hasVideo: boolean; hasPoster?: boolean };
 type CourseLesson = { id: number; position: number; title: string; isPreview: boolean; durationSeconds: number; hasVideo?: boolean };
 type Course = { id: string; title: string };
 type CourseProgress = {
@@ -71,6 +72,16 @@ export default async function LessonPage({ params }: { params: Promise<{ id: str
   const completedCount = user.role === "student" && enrolled ? progress.completedLessons : 0;
   const remainingCount = Math.max(0, progressTotal - completedCount);
   const percent = progressTotal > 0 ? Math.round(completedCount * 100 / progressTotal) : 0;
+  let savedPosition = 0;
+  if (user.role === "student" && enrolled && lesson.hasVideo) {
+    const positionResponse = await fetch(`${API_URL}/lessons/${encodeURIComponent(lessonId)}/position`, { headers, cache: "no-store" });
+    if (positionResponse.ok) {
+      const position = await positionResponse.json() as { positionSeconds?: number };
+      savedPosition = Number.isFinite(position.positionSeconds) ? Math.max(0, Number(position.positionSeconds)) : 0;
+    } else if (positionResponse.status !== 403 && positionResponse.status !== 404) {
+      throw new Error("Не удалось загрузить место остановки видео.");
+    }
+  }
 
   return <main className="mx-auto max-w-screen-2xl space-y-4">
     <Link className="inline-flex text-sm font-semibold text-red-700 underline" href={`/courses/${encodeURIComponent(id)}`}>← К странице курса</Link>
@@ -124,7 +135,8 @@ export default async function LessonPage({ params }: { params: Promise<{ id: str
           <h2 className="mt-1 text-2xl font-bold sm:text-3xl">{lesson.title}</h2>
           <p className="mt-3 max-w-3xl leading-relaxed text-zinc-600">{lesson.description}</p>
         </div>
-        {lesson.hasVideo ? <VideoPlayer lessonId={lessonId} title={lesson.title} /> : <div className="rounded-xl border border-amber-200 bg-amber-50 p-5"><h3 className="font-bold">Видео ещё не загружено</h3><p className="mt-1 text-sm text-amber-900">Администратор может добавить ролик в редакторе уроков.</p></div>}
+        {lesson.hasVideo ? <VideoPlayer lessonId={lessonId} title={lesson.title} resumeAt={savedPosition} canSavePosition={user.role === "student" && enrolled} poster={lesson.hasPoster ? `/api/lessons/${encodeURIComponent(lessonId)}/poster` : null} /> : <div className="rounded-xl border border-amber-200 bg-amber-50 p-5"><h3 className="font-bold">Видео ещё не загружено</h3><p className="mt-1 text-sm text-amber-900">Администратор может добавить ролик в редакторе уроков.</p></div>}
+        {lesson.hasVideo && (user.role === "admin" || enrolled) && <LessonAssistant lessonId={lessonId} />}
         {user.role === "student" && enrolled && lesson.hasVideo && <ProgressToggle
           lessonId={Number(lessonId)}
           initialCompleted={completedIds.has(lesson.id)}

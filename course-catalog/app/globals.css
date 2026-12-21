@@ -134,3 +134,77 @@ body {
     @apply font-sans;
   }
 }
+
+html.dark {
+  color-scheme: dark;
+}
+
+html.dark body {
+  background-color: #09090b;
+  color: #f4f4f5;
+}
+
+html.dark .bg-white,
+html.dark [class~="bg-white/80"] {
+  background-color: #18181b !important;
+}
+
+html.dark [class~="bg-white/90"] {
+  background-color: rgb(24 24 27 / 0.94) !important;
+}
+
+html.dark .bg-zinc-50,
+html.dark .bg-zinc-100,
+html.dark [class~="bg-slate-50/50"] {
+  background-color: #111114 !important;
+}
+
+html.dark .bg-red-50,
+html.dark [class~="bg-red-50/50"] {
+  background-color: rgb(127 29 29 / 0.22) !important;
+}
+
+html.dark .bg-amber-50,
+html.dark .bg-emerald-50,
+html.dark .bg-green-50 {
+  background-color: rgb(63 63 70 / 0.55) !important;
+}
+
+html.dark .text-zinc-950,
+html.dark .text-zinc-900,
+html.dark .text-zinc-800,
+html.dark .text-zinc-700 {
+  color: #f4f4f5 !important;
+}
+
+html.dark .text-zinc-600,
+html.dark .text-zinc-500 {
+  color: #a1a1aa !important;
+}
+
+html.dark .text-red-800,
+html.dark .text-red-700,
+html.dark .text-red-600 {
+  color: #fca5a5 !important;
+}
+
+html.dark .text-amber-900,
+html.dark .text-green-800 {
+  color: #fde68a !important;
+}
+
+html.dark .border-zinc-200,
+html.dark .border-zinc-100,
+html.dark .border-red-100,
+html.dark .border-red-200,
+html.dark .border-amber-200 {
+  border-color: #3f3f46 !important;
+}
+
+html.dark input,
+html.dark textarea,
+html.dark select {
+  color-scheme: dark;
+  background-color: #18181b;
+  color: #f4f4f5;
+}
