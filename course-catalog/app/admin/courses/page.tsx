@@ -1,5 +1,5 @@
+import { AccessDenied } from "@/components/AccessDenied";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { verifySession } from "@/lib/dal";
 import { API_URL } from "@/lib/api";
 import { AdminCourseCreate } from "@/components/AdminCourseCreate";
@@ -9,7 +9,7 @@ type Course = { id: string; title: string; description: string; credits: number;
 
 export default async function AdminCoursesPage() {
   const user = await verifySession("/admin/courses");
-  if (user.role !== "admin") redirect("/courses");
+  if (user.role !== "admin") return <AccessDenied />;
   const response = await fetch(`${API_URL}/courses?page=1&page_size=100&sort=title`, { cache: "no-store" });
   if (!response.ok) throw new Error(`Не удалось загрузить курсы (${response.status}).`);
   const courses = await response.json() as Course[];

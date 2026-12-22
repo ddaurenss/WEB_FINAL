@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import Link from "next/link";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import "./globals.css";
@@ -11,11 +12,13 @@ export const metadata: Metadata = {
 };
 
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // A fresh CSP nonce is generated for every request by proxy.ts.
+  await connection();
   return (
     <html lang="ru" className="font-sans" suppressHydrationWarning>
       <head><meta name="darkreader-lock" /></head>

@@ -16,7 +16,7 @@ export function CertificateLookupForm() {
       return;
     }
     setError("");
-    router.push(`/verify/${encodeURIComponent(normalized)}`);
+    router.push(`/certificates/${encodeURIComponent(normalized)}`);
   }
 
   return <form action="/verify" method="get" onSubmit={submit} className="mt-5 space-y-3">

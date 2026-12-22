@@ -23,8 +23,8 @@ export async function register(_state: RegisterState, formData: FormData): Promi
       }
       return { name: payload.name, email: payload.email, fields, error: Object.keys(fields).length ? undefined : "Не удалось создать аккаунт. Попробуйте ещё раз." };
     }
-    const result = await response.json() as { access_token: string; refresh_token: string; expires_in: number; refresh_expires_in: number };
-    await saveToken(result.access_token, result.expires_in, result.refresh_token, result.refresh_expires_in);
+    const result = await response.json() as { access_token: string; expires_in: number };
+    await saveToken(result.access_token, result.expires_in);
   } catch { return { name: payload.name, email: payload.email, error: "Сервис регистрации временно недоступен" }; }
   redirect("/account");
 }

@@ -13,6 +13,7 @@ export function CourseLiveCounters({ courseId, likes: initialLikes, enrolled: in
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let pingTimer: ReturnType<typeof setInterval> | undefined;
     let delay = 1000;
+    let connectedBefore = false;
 
     async function refresh() {
       try {
@@ -20,12 +21,12 @@ export function CourseLiveCounters({ courseId, likes: initialLikes, enrolled: in
         if (!response.ok) throw new Error("live counters unavailable");
         const data = await response.json() as { likes: number; enrolled: number };
         if (!stopped) { setLikes(data.likes); setEnrolled(data.enrolled); }
-      } catch { if (!stopped) setStatus("Обновляем соединение…"); }
+      } catch { if (!stopped) setStatus("Переподключаемся…"); }
     }
 
     async function connect() {
       if (stopped) return;
-      setStatus("Подключаемся…");
+      setStatus(connectedBefore ? "Переподключаемся…" : "Подключаемся…");
       try {
         const ticketResponse = await fetch("/api/ws/ticket", { method: "POST" });
         if (ticketResponse.status === 401) { setStatus("Войдите, чтобы включить live-обновления"); return; }
@@ -35,7 +36,8 @@ export function CourseLiveCounters({ courseId, likes: initialLikes, enrolled: in
         const wsBase = new URL(wsUrl);
         socket = new WebSocket(`${wsBase.toString()}?ticket=${encodeURIComponent(ticket)}`);
         socket.onopen = () => {
-          setStatus("обновляется в реальном времени");
+          setStatus("Онлайн · обновляется в реальном времени");
+          connectedBefore = true;
           delay = 1000;
           void refresh();
           if (pingTimer) clearInterval(pingTimer);
@@ -64,7 +66,7 @@ export function CourseLiveCounters({ courseId, likes: initialLikes, enrolled: in
         socket.onerror = () => socket?.close();
       } catch {
         if (!stopped) {
-          setStatus("Live-связь временно недоступна; обновляем данные через API");
+          setStatus("Переподключаемся…");
           void refresh();
           reconnectTimer = setTimeout(() => void connect(), delay);
           delay = Math.min(delay * 2, 30000);

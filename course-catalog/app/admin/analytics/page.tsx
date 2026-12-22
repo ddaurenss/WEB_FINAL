@@ -1,3 +1,4 @@
+import { AccessDenied } from "@/components/AccessDenied";
 import { redirect } from "next/navigation";
 import { API_URL } from "@/lib/api";
 import { verifySession } from "@/lib/dal";
@@ -13,7 +14,7 @@ type Analytics = {
 
 export default async function AdminAnalyticsPage() {
   const user = await verifySession("/admin/analytics");
-  if (user.role !== "admin") redirect("/courses");
+  if (user.role !== "admin") return <AccessDenied />;
   const token = await (await import("@/lib/session")).readToken();
   const response = await fetch(`${API_URL}/admin/analytics`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
   if (response.status === 401) redirect("/login?expired=1&next=%2Fadmin%2Fanalytics");

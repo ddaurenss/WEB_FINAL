@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { publicWebSocketUrl } from "@/lib/public-websocket";
 
 const SESSION_COOKIE = "session";
-const REFRESH_COOKIE = "refresh_session";
 const PROTECTED_PREFIXES = ["/account", "/my-courses", "/favorites", "/assistant", "/admin"];
 
 function tokenExpired(token: string | undefined): boolean {
@@ -37,7 +36,7 @@ export async function proxy(request: NextRequest) {
 
   const access = request.cookies.get(SESSION_COOKIE)?.value;
   const expired = Boolean(access) && tokenExpired(access);
-  const refreshPresent = Boolean(request.cookies.get(REFRESH_COOKIE)?.value || request.cookies.get("session_seen")?.value);
+  const refreshPresent = Boolean(request.cookies.get("session_seen")?.value);
 
   const pathname = request.nextUrl.pathname;
   const protectedPage = PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)) ||
@@ -49,7 +48,7 @@ export async function proxy(request: NextRequest) {
     const response = NextResponse.redirect(login);
     if (expired || refreshPresent) {
       response.cookies.delete(SESSION_COOKIE);
-      response.cookies.delete(REFRESH_COOKIE);
+      response.cookies.delete("refresh_session");
       response.cookies.delete("session_seen");
     }
     return response;
@@ -61,7 +60,7 @@ export async function proxy(request: NextRequest) {
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   if (expired) {
     response.cookies.delete(SESSION_COOKIE);
-    response.cookies.delete(REFRESH_COOKIE);
+    response.cookies.delete("refresh_session");
     response.cookies.delete("session_seen");
   }
   response.headers.set("Content-Security-Policy", csp);

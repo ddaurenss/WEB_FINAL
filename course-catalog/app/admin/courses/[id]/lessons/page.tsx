@@ -1,4 +1,5 @@
-import { redirect, notFound } from "next/navigation";
+import { AccessDenied } from "@/components/AccessDenied";
+import { notFound } from "next/navigation";
 import { verifySession } from "@/lib/dal";
 import { readToken } from "@/lib/session";
 import { API_URL } from "@/lib/api";
@@ -8,7 +9,7 @@ type Lesson = { id: number; position: number; title: string; description?: strin
 type Course = { id: string; title: string; tags: string[] };
 export default async function AdminLessonPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const user = await verifySession(`/admin/courses/${encodeURIComponent(id)}/lessons`); if (user.role !== "admin") redirect("/courses");
+  const user = await verifySession(`/admin/courses/${encodeURIComponent(id)}/lessons`); if (user.role !== "admin") return <AccessDenied />;
   const token = await readToken();
   const [response, courseResponse] = await Promise.all([
     fetch(`${API_URL}/courses/${encodeURIComponent(id)}/lessons`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }),

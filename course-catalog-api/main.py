@@ -3,6 +3,8 @@ import asyncio
 import json
 import logging
 import os
+import re
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -91,7 +93,25 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 from video_processing import process_video_file
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+class RedactServerLog(logging.Filter):
+    """Remove query strings from server messages, including WebSocket tickets."""
+    def filter(self, record):
+        record.msg = re.sub(r"\?[^\s]*", "?[redacted]", record.getMessage())
+        record.args = ()
+        # ASGI exceptions may contain SQL parameters or request data.
+        if record.exc_info:
+            record.msg += " error_type=" + record.exc_info[0].__name__
+            record.exc_info = None
+            record.exc_text = None
+        return True
+
+for server_logger in ("uvicorn.error", "uvicorn.access"):
+    logging.getLogger(server_logger).addFilter(RedactServerLog())
+
 logger = logging.getLogger("course_catalog.ai")
 
 PROBLEM_RESPONSES = {status: {"model": ProblemDetails, "description": title} for status, title in {
@@ -879,3 +899,28 @@ def remove_favorite(course_id: str, db: SessionDep, user: CurrentUser):
     row = db.scalar(select(Favorite).where(Favorite.student_id == user.student_id, Favorite.course_id == course_id))
     if row is None: raise HTTPException(404, "favorite-not-found")
     db.delete(row); db.commit()
+
+
+_default_openapi = app.openapi
+
+
+def problem_details_openapi():
+    """Describe the media type actually returned by the REST error handlers."""
+    schema = _default_openapi()
+    for operations in schema.get("paths", {}).values():
+        for operation in operations.values():
+            if not isinstance(operation, dict):
+                continue
+            for status, response in operation.get("responses", {}).items():
+                if not status.isdigit() or int(status) < 400:
+                    continue
+                content = response.get("content", {})
+                if "application/json" in content:
+                    content.pop("application/json")
+                    content["application/problem+json"] = {
+                        "schema": {"$ref": "#/components/schemas/ProblemDetails"}
+                    }
+    return schema
+
+
+app.openapi = problem_details_openapi

@@ -13,4 +13,4 @@ COPY . .
 RUN useradd --create-home --uid 10001 app && mkdir -p /data/videos && chown -R app:app /app /data/videos
 USER app
 EXPOSE 8000 10000
-CMD ["sh", "-c", "alembic upgrade head && python bootstrap.py && uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
+CMD ["sh", "-c", "alembic upgrade head && python bootstrap.py && uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --no-access-log"]

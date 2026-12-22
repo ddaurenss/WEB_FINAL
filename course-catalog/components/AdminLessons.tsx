@@ -47,12 +47,35 @@ function DurationFields({ seconds = 300, fields, prefix }: { seconds?: number; f
   </fieldset>;
 }
 
+function sendVideo(lessonId: number, file: File, onProgress: (percent: number) => void): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("PUT", `/api/lessons/${lessonId}/video-upload`);
+    request.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(Math.round(event.loaded / event.total * 100));
+    };
+    request.onerror = () => reject(new Error("Не удалось соединиться с сервером."));
+    request.onabort = () => reject(new Error("Загрузка отменена."));
+    request.onload = () => {
+      if (!request.status) { reject(new Error("Сервер недоступен.")); return; }
+      resolve(new Response(request.responseText, {
+        status: request.status,
+        headers: { "Content-Type": request.getResponseHeader("Content-Type") || "application/json" },
+      }));
+    };
+    request.send(file);
+  });
+}
+
 export function AdminLessons({ courseId, initial }: { courseId: string; initial: Lesson[] }) {
   const [lessons, setLessons] = useState(initial);
   const [error, setError] = useState("");
   const [formFields, setFormFields] = useState<Record<string, FormErrors>>({});
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploadErrors, setUploadErrors] = useState<Record<number, string>>({});
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [uploading, setUploading] = useState<number | null>(null);
   const [transcriptOpen, setTranscriptOpen] = useState<number[]>([]);
   const [transcripts, setTranscripts] = useState<Record<number, string>>({});
@@ -126,11 +149,13 @@ export function AdminLessons({ courseId, initial }: { courseId: string; initial:
 
   async function upload(lessonId: number, formData: FormData) {
     const file = formData.get("video");
-    if (!(file instanceof File) || file.size === 0) { setError("Выберите MP4 или WebM файл."); return; }
-    if (file.size > maximumBytes) { setError(`Видео превышает лимит ${Math.round(maximumBytes / (1024 * 1024))} МБ.`); return; }
-    setUploading(lessonId); setError(""); setNotice("");
+    const fieldError = (message: string) => setUploadErrors((current) => ({ ...current, [lessonId]: message }));
+    fieldError("");
+    if (!(file instanceof File) || file.size === 0) { fieldError("Выберите MP4 или WebM файл."); return; }
+    if (file.size > maximumBytes) { fieldError(`Видео превышает лимит ${Math.round(maximumBytes / (1024 * 1024))} МБ.`); return; }
+    setUploading(lessonId); setUploadProgress(0); setError(""); setNotice("");
     try {
-      const response = await fetch(`/api/lessons/${lessonId}/video-upload`, { method: "PUT", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
+      const response = await sendVideo(lessonId, file, setUploadProgress);
       if (!response.ok) throw new Error(await messageFrom(response));
       const result = await response.json() as { videoSize: number; videoStatus?: string };
       setLessons((current) => current.map((item) => item.id === lessonId ? { ...item, hasVideo: false, videoStatus: "processing", videoSize: result.videoSize, videoType: file.type.endsWith("webm") ? "webm" : "mp4" } : item));
@@ -154,7 +179,7 @@ export function AdminLessons({ courseId, initial }: { courseId: string; initial:
       } else {
         setNotice("Обработка всё ещё идёт. Обновите страницу через минуту, чтобы увидеть результат.");
       }
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Загрузка не удалась. Выберите файл и попробуйте снова."); }
+    } catch (cause) { fieldError(cause instanceof Error ? cause.message : "Загрузка не удалась. Выберите файл и попробуйте снова."); }
     finally { setUploading(null); }
   }
 
@@ -238,9 +263,14 @@ export function AdminLessons({ courseId, initial }: { courseId: string; initial:
           <button type="button" onClick={() => void remove(lesson)} disabled={busy || uploading !== null} className="rounded border border-red-300 px-4 py-2 font-semibold text-red-800 disabled:opacity-50">Удалить урок</button>
         </form>
         <form action={(formData) => upload(lesson.id, formData)} className="mt-4 flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-end">
-          <label className="flex-1 text-sm font-semibold">{lesson.hasVideo ? "Заменить видео" : "Загрузить видео"} · до {Math.round(maximumBytes / (1024 * 1024))} МБ<input name="video" type="file" accept="video/mp4,video/webm,.mp4,.webm" required className="mt-1 block w-full text-sm" /></label>
+          <label className="flex-1 text-sm font-semibold">{lesson.hasVideo ? "Заменить видео" : "Загрузить видео"} · до {Math.round(maximumBytes / (1024 * 1024))} МБ<input name="video" type="file" aria-invalid={Boolean(uploadErrors[lesson.id])} aria-describedby={uploadErrors[lesson.id] ? `video-error-${lesson.id}` : undefined} accept="video/mp4,video/webm,.mp4,.webm" required className="mt-1 block w-full text-sm" /></label>
           <button type="submit" disabled={busy || uploading !== null} className="rounded bg-zinc-800 px-4 py-2 font-semibold text-white disabled:opacity-50">{uploading === lesson.id ? "Обрабатываем…" : "Отправить видео"}</button>
         </form>
+        {uploading === lesson.id && <div className="mt-2" role="status">
+          <label className="block text-sm" htmlFor={`upload-progress-${lesson.id}`}>Загрузка и обработка · {uploadProgress}%</label>
+          <progress id={`upload-progress-${lesson.id}`} className="w-full" max={100} value={uploadProgress} />
+        </div>}
+        {uploadErrors[lesson.id] && <p id={`video-error-${lesson.id}`} role="alert" className="text-sm text-red-700">{uploadErrors[lesson.id]}</p>}
         {lesson.hasVideo && <video controls preload="metadata" playsInline poster={lesson.hasPoster ? `/api/lessons/${lesson.id}/poster` : undefined} aria-label={`Предпросмотр урока: ${lesson.title}`} className="mt-4 aspect-video w-full max-w-xl rounded-lg bg-black" src={`/api/lessons/${lesson.id}/video`} />}
         <div className="mt-4 border-t pt-3">
           <button type="button" onClick={() => void toggleTranscript(lesson.id)} className="text-sm font-semibold text-red-800 underline">{transcriptOpen.includes(lesson.id) ? "Скрыть расшифровку и AI-помощник" : "Настроить расшифровку и AI-помощник"}</button>

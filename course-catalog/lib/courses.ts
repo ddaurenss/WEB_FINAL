@@ -23,14 +23,14 @@ function apiUrl() {
 }
 
 export async function getCourses(): Promise<Course[]> {
-  const res = await fetch(`${apiUrl()}/courses`, { cache: "no-store" });
+  const res = await fetch(`${apiUrl()}/courses`, { cache: "no-store", signal: AbortSignal.timeout(5000) });
   if (!res.ok) throw new Error(`API error: ${res.status}`);
   return res.json();
 }
 // 6 `getcourses` fetches data from an API, which returns an array of courses in JSON format. The function uses `fetch` to perform a GET request to the API and handles errors in the event that the request fails.
 
 export async function getCourse(id: string): Promise<Course | undefined> {
-  const res = await fetch(`${apiUrl()}/courses/${encodeURIComponent(id)}`, { cache: "no-store" });
+  const res = await fetch(`${apiUrl()}/courses/${encodeURIComponent(id)}`, { cache: "no-store", signal: AbortSignal.timeout(5000) });
   if (res.status === 404) return undefined;
   if (!res.ok) throw new Error(`API error: ${res.status}`);
   return res.json();
