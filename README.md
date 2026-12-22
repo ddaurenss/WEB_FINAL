@@ -1,6 +1,6 @@
 # WEB_Final — Course Catalog
 
-Каталог учебных курсов с видеоуроками, записью, прогрессом и сертификатами. Next.js работает как same-origin BFF для FastAPI; PostgreSQL хранит данные, Docker volume — видео. В проект входят поиск по смыслу, AI-рекомендации, отзывы, темы каталога, избранное, похожие курсы, аналитика и защищённая обработка видео.
+Каталог учебных курсов с видеоуроками, записью, прогрессом и сертификатами. Next.js работает как same-origin BFF для FastAPI; PostgreSQL хранит данные, Dоcker volume — видео. В проект входят поиск по смыслу, AI-рекомендации, отзывы, темы каталога, избранное, похожие курсы, аналитика и защищённая обработка видео.
 
 [![CI](https://github.com/ddaurenss/WEB_FINAL/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ddaurenss/WEB_FINAL/actions/workflows/ci.yml)
 
@@ -47,7 +47,7 @@
 | Студент | student07@example.com | student-demo-pass-07 |
 | Студент | student08@example.com | student-demo-pass-08 |
 
-Эти пароли работают только в локальном development seed. В production демо-пользователи не создаются; первый администратор задаётся через ADMIN_EMAIL и ADMIN_PASSWORD.
+Эти пароли работают только в локальном development seed. В production демо-пользователи не создаются; первый администратор задаётся через ADMIN_EMAIL и ADMIN_PASSWОRD.
 
 ## Функции
 
