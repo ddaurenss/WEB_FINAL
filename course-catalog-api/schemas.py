@@ -62,9 +62,7 @@ class CourseStats(CamelModel):
 
 class Token(BaseModel):
     access_token: str
-    refresh_token: str
     expires_in: int
-    refresh_expires_in: int
     token_type: str = "bearer"
 
 class UserOut(BaseModel):
@@ -95,9 +93,7 @@ class RegistrationOut(BaseModel):
     role: str
     student_id: int = Field(alias="studentId")
     access_token: str
-    refresh_token: str
     expires_in: int
-    refresh_expires_in: int
     token_type: str
 
 class TicketOut(BaseModel):
@@ -141,7 +137,10 @@ class CertificateOut(CamelModel):
     revoked_at: datetime | None = None
     valid: bool = True
 
-class CertificateVerificationOut(CertificateOut):
+class CertificateVerificationOut(CamelModel):
+    student_name: str
+    course_title: str
+    issued_at: datetime
     valid: bool
 
 class ProgressToggleOut(CamelModel):
@@ -272,3 +271,12 @@ class AskOut(BaseModel):
     model: str
     answer: str
     sources: list[SearchResultOut]
+
+class CertificateRevocationOut(CamelModel):
+    code: str
+    revoked: bool
+    revoked_at: datetime
+
+class TranscriptSavedOut(CamelModel):
+    lesson_id: int
+    chunks: int

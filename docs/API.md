@@ -2,7 +2,7 @@
 
 В dev Compose интерактивная схема доступна на `http://localhost:8000/docs`, исходная схема — `/openapi.json`. В production оба URL отключены. FastAPI публикует summaries и модели ошибок Problem Details; публичные записи каталога не требуют Bearer, защищённые маршруты помечены OAuth2 Bearer в OpenAPI.
 
-Next.js выступает same-origin BFF для браузера: access и refresh токены хранятся в `httpOnly` cookies, браузерские изменяющие запросы проверяют `Origin`, а BFF не передаёт JWT в URL.
+Next.js выступает same-origin BFF для браузера: JWT и секрет отзыва сессии хранятся в `httpOnly` cookies, браузерские изменяющие запросы проверяют `Origin`, а BFF не передаёт JWT в URL.
 
 ## REST
 
@@ -14,9 +14,8 @@ Next.js выступает same-origin BFF для браузера: access и re
 | `GET /courses/{course_id}/lessons` | Публичный список | Уроки с обработанным видео; администратор видит черновики и состояние обработки |
 | `GET /courses/{course_id}/similar` | Публично | До 10 похожих курсов по embeddings, без текущего курса |
 | `GET /tags` | Публично | Теги для каталога и фильтров |
-| `POST /auth/register` | Публично | `{name,email,password}`, пароль 15–128 символов; создаёт студента и refresh-сессию |
-| `POST /auth/login` | Публично | OAuth2 form fields `username`, `password`; access JWT, refresh token и rate limit |
-| `POST /auth/refresh` | Refresh token | Выдаёт свежий короткоживущий access JWT для действующей сессии |
+| `POST /auth/register` | Публично | `{name,email,password}`, пароль 15–128 символов; создаёт студента и сессию |
+| `POST /auth/login` | Публично | OAuth2 form fields `username`, `password`; access JWT на 15 минут, секрет отзыва и rate limit |
 | `POST /auth/logout` | Refresh token | Отзывает сессию; ранее выпущенные access JWT больше не принимаются |
 | `GET /me` | Bearer | Текущий пользователь и роль |
 | `POST /courses`, `PUT /courses/{course_id}` | Администратор | Создать или изменить курс |

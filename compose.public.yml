@@ -1,4 +1,12 @@
 services:
+  db:
+    restart: unless-stopped
+  api:
+    restart: unless-stopped
+    ports: !reset []
+  web:
+    restart: unless-stopped
+    ports: !reset []
   caddy:
     image: caddy:2.11.9-alpine
     restart: unless-stopped

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import Link from "next/link";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import "./globals.css";
@@ -11,13 +12,16 @@ export const metadata: Metadata = {
 };
 
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // A fresh CSP nonce is generated for every request by proxy.ts.
+  await connection();
   return (
-    <html lang="ru" className="font-sans">
+    <html lang="ru" className="font-sans" suppressHydrationWarning>
+      <head><meta name="darkreader-lock" /></head>
       <body className="min-h-screen bg-slate-50/50 text-zinc-900 flex flex-col antialiased selection:bg-red-500 selection:text-white">
         <header className="sticky top-0 z-50 border-b border-red-100 bg-white/90 backdrop-blur-md shadow-xs">
           <nav className="mx-auto flex w-full max-w-6xl flex-col gap-1 px-4 py-2 sm:px-6">
@@ -32,10 +36,10 @@ export default function RootLayout({
               </Link>
               <div className="flex shrink-0 flex-col items-end gap-0.5">
                 <div className="flex items-center gap-2 whitespace-nowrap text-[11px] font-medium leading-tight tracking-normal">
-                  <Link href="/login" className="text-zinc-500 transition-colors hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600">
+                  <Link href="/login" className="inline-flex min-h-6 items-center rounded px-1 text-zinc-600 transition-colors hover:text-red-700 focus-visible:outline-2 focus-visible:outline-red-600">
                     Войти
                   </Link>
-                  <Link href="/register" className="text-zinc-500 transition-colors hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600">
+                  <Link href="/register" className="inline-flex min-h-6 items-center rounded px-1 text-zinc-600 transition-colors hover:text-red-700 focus-visible:outline-2 focus-visible:outline-red-600">
                     Регистрация
                   </Link>
                 </div>

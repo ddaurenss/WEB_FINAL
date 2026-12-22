@@ -87,7 +87,13 @@ export function AssistantPanel({ catalog }: { catalog: CatalogCourse[] }) {
       <div className="space-y-4 rounded-2xl border bg-white p-6 shadow-sm">
         <label className="block font-semibold">
           Интересы или вопрос
-          <textarea value={text} onChange={(e) => setText(e.target.value)} maxLength={500} rows={3}
+          <textarea value={text} onChange={(e) => setText(e.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                if (!busy) void submit("/api/search");
+              }
+            }} maxLength={500} rows={3}
             className="mt-2 w-full rounded-lg border p-3 font-normal" placeholder="Например, хочу изучить backend и безопасность" />
         </label>
         <div className="flex flex-wrap gap-2">

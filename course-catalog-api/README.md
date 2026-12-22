@@ -546,7 +546,7 @@ must stay outside that router.
 |---|---|---|---|
 | Login guessing | Argon2id and equal-cost dummy hash for missing users | no rate limit yet | per-account and per-IP throttling |
 | Password database leak | Argon2id password hashes | weak user-chosen passwords remain guessable offline | password policy and breach checks |
-| Forged or expired bearer token | HS256 signature, issuer and expiry validation, 32-byte secret | stolen token works until expiration | shorter lifetime or refresh-token rotation |
+| Forged or expired bearer token | HS256 signature, issuer and expiry validation, 32-byte secret | stolen token works until expiration | shorter lifetime and secure cookie handling |
 | Elevated access to another student's data | database role plus owner checks | administrators can read all profiles | audit privileged access |
 | Browser script reads session | `HttpOnly`, `SameSite=Lax`, `Secure` in production | same-site request forgery still needs consideration for state-changing actions | add CSRF defenses if cookie-authenticated mutations are introduced |
 | Logout and token lifetime | browser cookie is deleted; token expires after 15 minutes | copied bearer token stays valid after local logout | token version or server-side revocation list |

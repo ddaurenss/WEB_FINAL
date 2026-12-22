@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    LargeBinary,
     String,
     Table,
     Text,
@@ -119,6 +120,14 @@ class Lesson(Base):
     video_codec: Mapped[str | None]
     poster_key: Mapped[str | None]
 
+class MediaChunk(Base):
+    __tablename__ = "media_chunks"
+    __table_args__ = (CheckConstraint("part >= 0", name="part_nonnegative"),)
+    key: Mapped[str] = mapped_column(primary_key=True)
+    part: Mapped[int] = mapped_column(primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+
 class LessonProgress(Base):
     __tablename__ = "lesson_progress"
     __table_args__ = (
@@ -157,16 +166,6 @@ class Review(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
-class RefreshSession(Base):
-    __tablename__ = "refresh_sessions"
-    __table_args__ = (Index("refresh_sessions_user_id_idx", "user_id"),)
-    id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
-    refresh_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
 class CourseEmbedding(Base):
     __tablename__ = "course_embeddings"
     course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
@@ -179,7 +178,7 @@ class Certificate(Base):
     __tablename__ = "certificates"
     __table_args__ = (
         UniqueConstraint("student_id", "course_id", name="certificates_student_course_key"),
-        CheckConstraint("code ~ '^WEB-[A-F0-9]{32}$'", name="code_format"),
+        CheckConstraint("code ~ '^WEB-[A-F0-9]{32}$' OR code ~ '^[A-Za-z0-9_-]{22}$'", name="code_format"),
         CheckConstraint("completed_lessons > 0 AND completed_lessons = total_lessons", name="completion"),
     )
     code: Mapped[str] = mapped_column(String(40), primary_key=True)

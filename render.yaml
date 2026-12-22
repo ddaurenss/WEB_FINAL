@@ -30,6 +30,8 @@ services:
         value: mock
       - key: SEED_CATALOG
         value: "true"
+      - key: MEDIA_STORAGE
+        value: database
       - key: ADMIN_EMAIL
         value: admin@example.com
       - key: ADMIN_PASSWORD
@@ -51,6 +53,11 @@ services:
           type: web
           envVarKey: RENDER_EXTERNAL_URL
       - key: NEXT_PUBLIC_WS_URL
+        fromService:
+          name: webfinal-course-api
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: WS_PUBLIC_URL
         fromService:
           name: webfinal-course-api
           type: web

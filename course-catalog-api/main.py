@@ -4,12 +4,10 @@ import json
 import logging
 import os
 import re
-import secrets
+import sys
 import time
 import uuid
-from datetime import UTC, datetime
 from pathlib import Path
-from threading import Lock
 from typing import Annotated, Literal
 
 import counter
@@ -17,6 +15,7 @@ import problem
 import services
 from auth import CurrentUser, can_access_student, get_optional_user, require_admin
 from auth import router as auth_router
+from certificate_codes import normalize_code
 from config import settings
 from db import SessionLocal, get_db
 from embeddings import MODEL as EMBEDDING_MODEL
@@ -37,6 +36,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from feature_routes import router as features_router
 from graphql_api import graphql_app
+from media_storage import (
+    database_storage,
+    media_exists,
+    media_size,
+    read_media,
+    remove_media,
+    store_file,
+)
 from models import (
     Certificate,
     Course,
@@ -80,12 +87,31 @@ from schemas import (
     UserOut,
     VideoUploadOut,
 )
+from services import certificate_payload, ensure_course_certificate
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 from video_processing import process_video_file
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+class RedactServerLog(logging.Filter):
+    """Remove query strings from server messages, including WebSocket tickets."""
+    def filter(self, record):
+        record.msg = re.sub(r"\?[^\s]*", "?[redacted]", record.getMessage())
+        record.args = ()
+        # ASGI exceptions may contain SQL parameters or request data.
+        if record.exc_info:
+            record.msg += " error_type=" + record.exc_info[0].__name__
+            record.exc_info = None
+            record.exc_text = None
+        return True
+
+for server_logger in ("uvicorn.error", "uvicorn.access"):
+    logging.getLogger(server_logger).addFilter(RedactServerLog())
+
 logger = logging.getLogger("course_catalog.ai")
 
 PROBLEM_RESPONSES = {status: {"model": ProblemDetails, "description": title} for status, title in {
@@ -166,12 +192,18 @@ async def websocket_events(websocket: WebSocket, ticket: str):
 VIDEO_DIR = Path(os.getenv("VIDEO_DIR", "/tmp/course-videos"))
 MAX_VIDEO_MB = int(os.getenv("MAX_VIDEO_MB", "50"))
 VIDEO_TYPES = {"video/mp4", "video/webm", "video/quicktime"}
-_ai_limits: dict[int, list[float]] = {}
-_ai_limit_lock = Lock()
-_ai_last_prune = 0.0
 
 class InterestInput(BaseModel):
     interests: str = Field(min_length=3, max_length=500)
+class ModelRecommendation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    courseId: str
+    reason: str = Field(min_length=1, max_length=300)
+
+class ModelRecommendations(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    recommendations: list[ModelRecommendation] = Field(min_length=1, max_length=5)
+
 class QuestionInput(BaseModel):
     question: str = Field(min_length=3, max_length=500)
 class SearchInput(BaseModel):
@@ -226,20 +258,9 @@ class ProgressInput(BaseModel):
     completed: bool
 
 def _ai_allowed(user):
-    global _ai_last_prune
-    now = time.monotonic()
-    with _ai_limit_lock:
-        if now - _ai_last_prune >= 60:
-            for old_user, old_stamps in list(_ai_limits.items()):
-                fresh = [stamp for stamp in old_stamps if now - stamp < 60]
-                if fresh:
-                    _ai_limits[old_user] = fresh
-                else:
-                    _ai_limits.pop(old_user, None)
-            _ai_last_prune = now
-        recent = [stamp for stamp in _ai_limits.get(user.id, []) if now - stamp < 60]
-        if len(recent) >= 10: raise HTTPException(429, "rate-limited", headers={"Retry-After": "60"})
-        recent.append(now); _ai_limits[user.id] = recent
+    if not services.consume_ai_request(user.id):
+        raise HTTPException(429, "rate-limited: Too many AI requests", headers={"Retry-After": "60"})
+
 
 def _embed_text(text: str):
     if settings.ai_mode == "mock":
@@ -350,15 +371,17 @@ def recommend_courses(data: InterestInput, db: SessionDep, user: CurrentUser):
         last_error = "invalid recommendation response"
         for _ in range(2):
             try:
-                answer = json.loads(_complete(system, json.dumps({"interests": data.interests, "courses": catalog}, ensure_ascii=False)))
-                items = answer["recommendations"]
-                if not 1 <= len(items) <= 5: raise ValueError
-                known = {c.id for c, _ in ranked}; seen = set()
+                answer = ModelRecommendations.model_validate_json(
+                    _complete(system, json.dumps({"interests": data.interests, "courses": catalog}, ensure_ascii=False))
+                )
+                known = {c.id for c in ranked}
+                seen: set[str] = set()
                 clean = []
-                for item in items:
-                    cid, reason = item["courseId"], item["reason"]
-                    if cid not in known or cid in seen or not isinstance(reason, str) or len(reason) > 300: raise ValueError
-                    seen.add(cid); clean.append({"courseId": cid, "reason": reason})
+                for item in answer.recommendations:
+                    if item.courseId not in known or item.courseId in seen:
+                        raise ValueError("unknown or duplicate course")
+                    seen.add(item.courseId)
+                    clean.append(item.model_dump())
                 recommendations = clean; break
             except HTTPException:
                 raise
@@ -392,8 +415,17 @@ def ask_catalog(data: QuestionInput, db: SessionDep, user: CurrentUser):
 def similar_courses(course_id: str, db: SessionDep, limit: int = Query(default=4, ge=1, le=10)):
     course = db.get(Course, course_id)
     if course is None: raise services.ServiceError("COURSE_NOT_FOUND", "Course not found")
-    vector = _embed_text(course_content(course))
-    ranked = [(item, score) for item, vec in _course_vectors(db) if item.id != course_id for score in [similarity(vector, vec)]]
+    # Public similarity reads the stored index only. Reindexing is explicit
+    # and must never trigger a paid network request from this endpoint.
+    rows = db.execute(select(Course, CourseEmbedding).join(
+        CourseEmbedding, CourseEmbedding.course_id == Course.id
+    ).options(selectinload(Course.tags)).where(CourseEmbedding.model == _embedding_model_name())).all()
+    vectors = {item.id: (item, entry.embedding) for item, entry in rows
+               if entry.content_hash == content_hash(item)}
+    if course_id not in vectors:
+        return []
+    vector = vectors[course_id][1]
+    ranked = [(item, similarity(vector, vec)) for item, vec in vectors.values() if item.id != course_id]
     ranked.sort(key=lambda item: (-item[1], item[0].id))
     return [{"courseId": item.id, "title": item.title, "score": round(score, 4)} for item, score in ranked[:limit]]
 
@@ -457,6 +489,8 @@ async def upload_video(lesson_id: int, request: Request, background_tasks: Backg
     old_poster = VIDEO_DIR / lesson.poster_key if lesson.poster_key else None
     try:
         temp_path.replace(path)
+        store_file(db, path.name, path)
+        remove_media(db, lesson.video_key, lesson.poster_key)
         lesson.video_key, lesson.video_type, lesson.video_size = path.name, content_type, size
         lesson.video_status = "processing"
         lesson.video_codec = None
@@ -478,6 +512,11 @@ def read_poster(lesson_id: int, db: SessionDep, user: CurrentUser):
     if lesson is None or lesson.video_status != "ready" or not lesson.poster_key:
         raise services.ServiceError("VIDEO_NOT_FOUND", "Lesson poster not found")
     lesson_access(db, lesson, user)
+    if database_storage() and media_exists(db, lesson.poster_key):
+        size = media_size(db, lesson.poster_key)
+        return StreamingResponse(read_media(lesson.poster_key, 0, size), media_type="image/jpeg",
+                                 headers={"Content-Length": str(size), "Cache-Control": "private, no-store",
+                                          "X-Content-Type-Options": "nosniff"})
     path = VIDEO_DIR / lesson.poster_key
     if not path.is_file():
         raise services.ServiceError("VIDEO_NOT_FOUND", "Lesson poster not found")
@@ -512,6 +551,8 @@ def delete_lesson(lesson_id: int, db: SessionDep, user: CurrentUser):
     if lesson is None: raise services.ServiceError("LESSON_NOT_FOUND", "Lesson not found")
     poster_key = lesson.poster_key
     video_key = services.delete_lesson(db, lesson_id)
+    remove_media(db, video_key, poster_key)
+    db.commit()
     if video_key: (VIDEO_DIR / video_key).unlink(missing_ok=True)
     if poster_key: (VIDEO_DIR / poster_key).unlink(missing_ok=True)
 
@@ -531,27 +572,32 @@ def read_video(lesson_id: int, request: Request, db: SessionDep, user: CurrentUs
         raise services.ServiceError("VIDEO_NOT_FOUND", "Video not found")
     lesson_access(db, lesson, user)
     path = VIDEO_DIR / lesson.video_key
-    if not path.is_file():
+    in_database = database_storage() and media_exists(db, lesson.video_key)
+    if not in_database and not path.is_file():
         logger.warning("video_file_missing lesson_id=%s", lesson_id)
         raise services.ServiceError("VIDEO_NOT_FOUND", "Video not found")
-    size = path.stat().st_size
+    size = lesson.video_size if in_database else path.stat().st_size
     start, end, status = 0, size - 1, 200
     range_header = request.headers.get("range")
     if range_header:
         try:
             unit, value = range_header.split("=", 1)
             left, right = value.split("-", 1)
-            if unit != "bytes": raise ValueError
+            if unit != "bytes" or not (left or right): raise ValueError
+            if any(part and not (part.isascii() and part.isdigit()) for part in (left, right)): raise ValueError
             if left:
-                start = int(left); end = int(right) if right else size - 1
+                start = int(left); end = min(int(right), size - 1) if right else size - 1
             else:
                 count = int(right); start = max(0, size - count)
-            if start < 0 or end >= size or start > end: raise ValueError
+            if start < 0 or start >= size or start > end: raise ValueError
             status = 206
         except ValueError:
             raise HTTPException(416, "Invalid byte range", headers={"Content-Range": f"bytes */{size}"})
     length = end - start + 1
     def chunks():
+        if in_database:
+            yield from read_media(lesson.video_key, start, length)
+            return
         with path.open("rb") as stream:
             stream.seek(start)
             remaining = length
@@ -567,89 +613,13 @@ def read_video(lesson_id: int, request: Request, db: SessionDep, user: CurrentUs
 
 @app.put("/lessons/{lesson_id}/progress", response_model=ProgressToggleOut, summary="Set or clear lesson completion", responses=PROBLEM_RESPONSES)
 def set_progress(lesson_id: int, data: ProgressInput, db: SessionDep, user: CurrentUser):
-    lesson = db.get(Lesson, lesson_id)
-    if lesson is None or lesson.video_status != "ready" or not lesson.video_key: raise services.ServiceError("LESSON_NOT_FOUND", "Lesson not found")
-    if user.role != "student" or user.student_id is None: raise HTTPException(403, "Student enrollment required")
-    if db.scalar(select(Enrollment.id).where(Enrollment.course_id == lesson.course_id, Enrollment.student_id == user.student_id)) is None:
+    if user.role != "student" or user.student_id is None:
         raise HTTPException(403, "Student enrollment required")
-    item = db.get(LessonProgress, (user.student_id, lesson_id))
-    if data.completed and (item is None or item.completed_at is None):
-        if item is None:
-            item = LessonProgress(student_id=user.student_id, lesson_id=lesson_id, completed_at=datetime.now(UTC))
-            db.add(item)
-        else:
-            item.completed_at = datetime.now(UTC)
-    elif not data.completed and item is not None:
-        item.completed_at = None
-    db.commit()
-    certificate = ensure_course_certificate(db, user.student_id, lesson.course_id)
+    certificate = services.set_lesson_progress(db, lesson_id, user.student_id, data.completed)
     return {"lessonId": lesson_id, "completed": data.completed,
             "certificate": certificate_payload(certificate) if certificate else None}
 
-def certificate_payload(certificate: Certificate) -> dict:
-    return {
-        "code": certificate.code,
-        "studentName": certificate.student_name,
-        "courseId": certificate.course_id,
-        "courseTitle": certificate.course_title,
-        "completedLessons": certificate.completed_lessons,
-        "totalLessons": certificate.total_lessons,
-        "issuedAt": certificate.issued_at,
-        "revokedAt": certificate.revoked_at,
-        "valid": certificate.revoked_at is None,
-    }
 
-def ensure_course_certificate(db: Session, student_id: int, course_id: str) -> Certificate | None:
-    existing = db.scalar(select(Certificate).where(
-        Certificate.student_id == student_id, Certificate.course_id == course_id,
-    ))
-    if existing is not None:
-        return existing
-
-    total = db.scalar(select(func.count(Lesson.id)).where(
-        Lesson.course_id == course_id, Lesson.video_status == "ready",
-    )) or 0
-    if total == 0:
-        return None
-    completed = db.scalar(
-        select(func.count(LessonProgress.lesson_id))
-        .join(Lesson, Lesson.id == LessonProgress.lesson_id)
-        .where(
-            Lesson.course_id == course_id,
-            Lesson.video_status == "ready",
-            LessonProgress.student_id == student_id,
-            LessonProgress.completed_at.is_not(None),
-        )
-    ) or 0
-    if completed < total:
-        return None
-
-    course = db.get(Course, course_id)
-    student = db.get(Student, student_id)
-    if course is None or student is None:
-        return None
-    for _ in range(3):
-        certificate = Certificate(
-            code=f"WEB-{secrets.token_hex(16).upper()}",
-            student_id=student_id,
-            course_id=course_id,
-            student_name=student.name,
-            course_title=course.title,
-            completed_lessons=total,
-            total_lessons=total,
-        )
-        db.add(certificate)
-        try:
-            db.commit()
-            return certificate
-        except IntegrityError:
-            db.rollback()
-            existing = db.scalar(select(Certificate).where(
-                Certificate.student_id == student_id, Certificate.course_id == course_id,
-            ))
-            if existing is not None:
-                return existing
-    raise HTTPException(503, "certificate-unavailable")
 
 @app.get("/courses/{course_id}/progress", response_model=CourseProgressOut, summary="Get student's course progress", responses=PROBLEM_RESPONSES)
 def course_progress(course_id: str, db: SessionDep, user: CurrentUser):
@@ -677,13 +647,14 @@ def my_certificates(db: SessionDep, user: CurrentUser):
 
 @app.get("/certificates/{code}", response_model=CertificateVerificationOut, summary="Verify a course certificate by its public code", responses=PROBLEM_RESPONSES)
 def verify_certificate(code: str, db: SessionDep):
-    normalized_code = code.strip().upper()
-    if re.fullmatch(r"WEB-[A-F0-9]{32}", normalized_code) is None:
+    normalized_code = normalize_code(code)
+    if normalized_code is None:
         raise services.ServiceError("CERTIFICATE_NOT_FOUND", "Certificate not found")
     certificate = db.get(Certificate, normalized_code)
     if certificate is None or certificate.revoked_at is not None:
         raise services.ServiceError("CERTIFICATE_NOT_FOUND", "Certificate not found")
-    return {**certificate_payload(certificate), "valid": True}
+    return {"studentName": certificate.student_name, "courseTitle": certificate.course_title,
+            "issuedAt": certificate.issued_at, "valid": True}
 
 @app.get("/", response_model=RootOut, summary="Describe the course catalog API")
 def read_root():
@@ -822,6 +793,8 @@ def delete_course(course_id: str, db: SessionDep, user: CurrentUser):
     require_admin(user)
     poster_keys = db.scalars(select(Lesson.poster_key).where(Lesson.course_id == course_id, Lesson.poster_key.is_not(None))).all()
     video_keys = services.delete_course(db, course_id)
+    remove_media(db, *video_keys, *poster_keys)
+    db.commit()
     for video_key in video_keys: (VIDEO_DIR / video_key).unlink(missing_ok=True)
     for poster_key in poster_keys: (VIDEO_DIR / poster_key).unlink(missing_ok=True)
     hub.emit({"type": "course.deleted", "courseId": course_id})
@@ -926,3 +899,28 @@ def remove_favorite(course_id: str, db: SessionDep, user: CurrentUser):
     row = db.scalar(select(Favorite).where(Favorite.student_id == user.student_id, Favorite.course_id == course_id))
     if row is None: raise HTTPException(404, "favorite-not-found")
     db.delete(row); db.commit()
+
+
+_default_openapi = app.openapi
+
+
+def problem_details_openapi():
+    """Describe the media type actually returned by the REST error handlers."""
+    schema = _default_openapi()
+    for operations in schema.get("paths", {}).values():
+        for operation in operations.values():
+            if not isinstance(operation, dict):
+                continue
+            for status, response in operation.get("responses", {}).items():
+                if not status.isdigit() or int(status) < 400:
+                    continue
+                content = response.get("content", {})
+                if "application/json" in content:
+                    content.pop("application/json")
+                    content["application/problem+json"] = {
+                        "schema": {"$ref": "#/components/schemas/ProblemDetails"}
+                    }
+    return schema
+
+
+app.openapi = problem_details_openapi

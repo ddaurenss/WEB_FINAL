@@ -10,6 +10,14 @@ import uuid
 from pathlib import Path
 
 from db import SessionLocal
+from media_storage import (
+    database_storage,
+    media_exists,
+    media_size,
+    read_media,
+    remove_media,
+    store_file,
+)
 from models import Lesson
 
 logger = logging.getLogger("course_catalog.video")
@@ -23,6 +31,13 @@ def process_video_file(lesson_id: int, video_key: str) -> None:
     poster_key = f"posters/{uuid.uuid4().hex}.jpg"
     poster_path = VIDEO_DIR / poster_key
     try:
+        if database_storage() and not source.is_file():
+            with SessionLocal() as db:
+                if media_exists(db, video_key):
+                    size = media_size(db, video_key)
+                    with source.open("wb") as output:
+                        for chunk in read_media(video_key, 0, size):
+                            output.write(chunk)
         if not source.is_file():
             raise ValueError("uploaded video is missing")
         probe = subprocess.run(
@@ -50,6 +65,10 @@ def process_video_file(lesson_id: int, video_key: str) -> None:
             if lesson is None or lesson.video_key != video_key:
                 poster_path.unlink(missing_ok=True)
                 return
+            if database_storage():
+                if not media_exists(db, video_key):
+                    store_file(db, video_key, source)
+                store_file(db, poster_key, poster_path)
             old_poster = VIDEO_DIR / lesson.poster_key if lesson.poster_key else None
             lesson.duration_seconds = max(1, min(21600, int(duration + 0.999)))
             lesson.video_codec = codec
@@ -58,11 +77,16 @@ def process_video_file(lesson_id: int, video_key: str) -> None:
             db.commit()
             if old_poster and old_poster != poster_path:
                 old_poster.unlink(missing_ok=True)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - clean up every failed background job
         poster_path.unlink(missing_ok=True)
+        source.unlink(missing_ok=True)
         with SessionLocal() as db:
             lesson = db.get(Lesson, lesson_id)
             if lesson is not None and lesson.video_key == video_key:
+                remove_media(db, video_key)
+                lesson.video_key = None
+                lesson.video_type = None
+                lesson.video_size = None
                 lesson.video_status = "failed"
                 lesson.video_codec = None
                 lesson.poster_key = None

@@ -16,3 +16,19 @@ export async function verifySession(nextPath = "/account"): Promise<SessionUser>
   if (!response.ok) throw new Error(`Session check failed: ${response.status}`);
   return response.json() as Promise<SessionUser>;
 }
+
+/** Redirect an already signed-in visitor away from authentication forms. */
+export async function redirectAuthenticated() {
+  const token = await readToken();
+  if (!token) return;
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}/me`, {
+      headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch {
+    return;
+  }
+  if (response.ok) redirect("/my-courses");
+}

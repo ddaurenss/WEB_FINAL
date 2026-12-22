@@ -19,7 +19,7 @@ export function CertificateCard({ certificate }: { certificate: Certificate }) {
     <p className="mt-2 text-sm">Код подтверждения</p>
     <p className="mt-1 break-all rounded-md bg-white/80 px-2 py-1 font-mono text-sm font-semibold">{certificate.code}</p>
     <p className="mt-2 text-xs text-emerald-900">Выдан {certificate.issuedAt.slice(0, 10)}</p>
-    <Link href={`/verify/${encodeURIComponent(certificate.code)}`} className="mt-3 inline-flex font-semibold text-emerald-900 underline underline-offset-4">
+    <Link href={`/certificates/${encodeURIComponent(certificate.code)}`} className="mt-3 inline-flex font-semibold text-emerald-900 underline underline-offset-4">
       Открыть проверку сертификата →
     </Link>
     {certificate.valid !== false && <a href={`/api/certificates/${encodeURIComponent(certificate.code)}/pdf`} className="mt-3 inline-flex font-semibold text-emerald-900 underline underline-offset-4">Скачать PDF</a>}

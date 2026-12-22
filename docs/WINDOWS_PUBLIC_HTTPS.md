@@ -59,6 +59,6 @@ Caddy хранит сертификаты в отдельном именован
 - Проверьте после перезапуска Docker, что база, загруженные видео и сертификат HTTPS сохранились.
 - Проверьте страницу через мобильную сеть. Если DuckDNS обновлён, но Caddy не выдаёт сертификат, проверьте DNS, CGNAT, Windows Firewall и проброс 80/443.
 
-Compose публикует web на 3000 и API на 8000 для локальной разработки. На домашнем роутере пробросьте наружу только 80/443 до Caddy; порт PostgreSQL не публикуется. Caddy обращается к web и API по внутренним именам Compose.
+Обычный Compose публикует web на 3000 и API на 8000 для разработки. При использовании compose.public.yml эти порты снимаются с публикации. Снаружи доступны только 80/443 Caddy. PostgreSQL остаётся внутри сети Compose. Caddy обращается к web и API по внутренним именам Compose.
 
 Бесплатные временные Cloudflare Quick Tunnels создают случайный поддомен и предназначены для временной разработки, поэтому не дают стабильного адреса для сдачи: [документация Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/).

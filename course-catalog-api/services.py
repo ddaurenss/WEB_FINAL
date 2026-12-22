@@ -1,6 +1,21 @@
 """Application rules shared by the REST and GraphQL APIs."""
 
-from models import Course, Enrollment, Lesson, Student, User
+import secrets
+from datetime import UTC, datetime
+from threading import Lock
+from time import monotonic
+
+from models import (
+    Certificate,
+    Course,
+    Enrollment,
+    Lesson,
+    LessonProgress,
+    Review,
+    Student,
+    Tag,
+    User,
+)
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -163,6 +178,101 @@ def delete_lesson(db: Session, lesson_id: int) -> str | None:
     return video_key
 
 
+def require_enrollment(db: Session, course_id: str, student_id: int) -> None:
+    if db.scalar(select(Enrollment.id).where(
+        Enrollment.course_id == course_id, Enrollment.student_id == student_id,
+    )) is None:
+        raise ServiceError("ENROLLMENT_REQUIRED", "Course enrollment required")
+
+
+def set_course_tags(db: Session, course_id: str, tag_slugs: list[str]) -> list[Tag]:
+    course = db.get(Course, course_id)
+    if course is None:
+        raise ServiceError("COURSE_NOT_FOUND", "Course not found")
+    slugs = list(dict.fromkeys(slug.strip().casefold() for slug in tag_slugs))
+    if len(slugs) > 20:
+        raise ServiceError("TOO_MANY_TAGS", "A course can have at most 20 tags")
+    tags = list(db.scalars(select(Tag).where(Tag.slug.in_(slugs)).order_by(Tag.name))) if slugs else []
+    if len(tags) != len(slugs):
+        raise ServiceError("TAG_NOT_FOUND", "One or more tags were not found")
+    course.tags = tags
+    commit(db)
+    return tags
+
+
+def write_review(db: Session, course_id: str, student_id: int, rating: int, body: str) -> Review:
+    if db.get(Course, course_id) is None:
+        raise ServiceError("COURSE_NOT_FOUND", "Course not found")
+    require_enrollment(db, course_id, student_id)
+    review = db.scalar(select(Review).where(Review.course_id == course_id, Review.student_id == student_id))
+    if review is None:
+        review = Review(course_id=course_id, student_id=student_id, rating=rating, body=body.strip())
+        db.add(review)
+    else:
+        # A student editing a moderated review cannot make it public again.
+        review.rating, review.body = rating, body.strip()
+    commit(db)
+    db.refresh(review)
+    return review
+
+
+def set_review_visibility(db: Session, review_id: int, hidden: bool) -> Review:
+    review = db.get(Review, review_id)
+    if review is None:
+        raise ServiceError("REVIEW_NOT_FOUND", "Review not found")
+    review.is_hidden = hidden
+    commit(db)
+    db.refresh(review)
+    return review
+
+
+def enrolled_lesson(db: Session, lesson_id: int, student_id: int) -> Lesson:
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None or lesson.video_status != "ready":
+        raise ServiceError("LESSON_NOT_FOUND", "Lesson not found")
+    require_enrollment(db, lesson.course_id, student_id)
+    return lesson
+
+
+def save_position(db: Session, lesson_id: int, student_id: int, seconds: int) -> tuple[int, int]:
+    lesson = enrolled_lesson(db, lesson_id, student_id)
+    progress = db.get(LessonProgress, (student_id, lesson_id))
+    position = min(seconds, max(0, lesson.duration_seconds - 1))
+    if progress is None:
+        progress = LessonProgress(student_id=student_id, lesson_id=lesson_id, completed_at=None, position_seconds=position)
+        db.add(progress)
+    else:
+        progress.position_seconds = position
+    commit(db)
+    return position, lesson.duration_seconds
+
+
+def revoke_certificate(db: Session, code: str) -> Certificate:
+    certificate = db.get(Certificate, code)
+    if certificate is None:
+        raise ServiceError("CERTIFICATE_NOT_FOUND", "Certificate not found")
+    if certificate.revoked_at is None:
+        certificate.revoked_at = datetime.now(UTC)
+        commit(db)
+    return certificate
+
+
+def set_lesson_progress(db: Session, lesson_id: int, student_id: int, completed: bool) -> Certificate | None:
+    lesson = enrolled_lesson(db, lesson_id, student_id)
+    if not lesson.video_key:
+        raise ServiceError("LESSON_NOT_FOUND", "Lesson not found")
+    item = db.get(LessonProgress, (student_id, lesson_id))
+    if completed and (item is None or item.completed_at is None):
+        if item is None:
+            db.add(LessonProgress(student_id=student_id, lesson_id=lesson_id, completed_at=datetime.now(UTC)))
+        else:
+            item.completed_at = datetime.now(UTC)
+    elif not completed and item is not None:
+        item.completed_at = None
+    commit(db)
+    return ensure_course_certificate(db, student_id, lesson.course_id)
+
+
 #Business rules are implemented in services.py, and problem.py returns REST errors in the Problem Details format.
 #try_errors.py passes all five checks.
 def like_course(db: Session, course_id: str) -> Course:
@@ -177,3 +287,94 @@ def like_course(db: Session, course_id: str) -> Course:
         raise ServiceError("COURSE_NOT_FOUND", "Course not found")
     commit(db)
     return course
+
+_ai_requests: dict[int, list[float]] = {}
+_ai_requests_lock = Lock()
+_ai_last_prune = 0.0
+
+def consume_ai_request(user_id: int) -> bool:
+    """Allow ten AI operations per user in a rolling minute."""
+    global _ai_last_prune
+    now = monotonic()
+    with _ai_requests_lock:
+        if now - _ai_last_prune >= 60:
+            for key, stamps in list(_ai_requests.items()):
+                recent = [stamp for stamp in stamps if now - stamp < 60]
+                if recent:
+                    _ai_requests[key] = recent
+                else:
+                    _ai_requests.pop(key, None)
+            _ai_last_prune = now
+        recent = [stamp for stamp in _ai_requests.get(user_id, []) if now - stamp < 60]
+        if len(recent) >= 10:
+            return False
+        recent.append(now)
+        _ai_requests[user_id] = recent
+        return True
+
+
+def certificate_payload(certificate: Certificate) -> dict:
+    return {
+        "code": certificate.code,
+        "studentName": certificate.student_name,
+        "courseId": certificate.course_id,
+        "courseTitle": certificate.course_title,
+        "completedLessons": certificate.completed_lessons,
+        "totalLessons": certificate.total_lessons,
+        "issuedAt": certificate.issued_at,
+        "revokedAt": certificate.revoked_at,
+        "valid": certificate.revoked_at is None,
+    }
+
+
+def ensure_course_certificate(db: Session, student_id: int, course_id: str) -> Certificate | None:
+    existing = db.scalar(select(Certificate).where(
+        Certificate.student_id == student_id, Certificate.course_id == course_id,
+    ))
+    if existing is not None:
+        return existing
+
+    total = db.scalar(select(func.count(Lesson.id)).where(
+        Lesson.course_id == course_id, Lesson.video_status == "ready",
+    )) or 0
+    if total == 0:
+        return None
+    completed = db.scalar(
+        select(func.count(LessonProgress.lesson_id))
+        .join(Lesson, Lesson.id == LessonProgress.lesson_id)
+        .where(
+            Lesson.course_id == course_id,
+            Lesson.video_status == "ready",
+            LessonProgress.student_id == student_id,
+            LessonProgress.completed_at.is_not(None),
+        )
+    ) or 0
+    if completed < total:
+        return None
+
+    course = db.get(Course, course_id)
+    student = db.get(Student, student_id)
+    if course is None or student is None:
+        return None
+    for _ in range(3):
+        certificate = Certificate(
+            code=secrets.token_urlsafe(16),
+            student_id=student_id,
+            course_id=course_id,
+            student_name=student.name,
+            course_title=course.title,
+            completed_lessons=total,
+            total_lessons=total,
+        )
+        db.add(certificate)
+        try:
+            db.commit()
+            return certificate
+        except IntegrityError:
+            db.rollback()
+            existing = db.scalar(select(Certificate).where(
+                Certificate.student_id == student_id, Certificate.course_id == course_id,
+            ))
+            if existing is not None:
+                return existing
+    raise ServiceError("CERTIFICATE_UNAVAILABLE", "Certificate is temporarily unavailable")
