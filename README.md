@@ -6,13 +6,13 @@
 
 Последняя локальная проверка: 202/202 smoke-проверки два раза подряд. Локальные изменения и результаты не отправлялись в GitHub и не проверялись CI.
 
-**Публичный HTTPS (DEP-05): пока не настроен.** Инструкция для Windows, DuckDNS и Caddy: [docs/WINDOWS_PUBLIC_HTTPS.md](docs/WINDOWS_PUBLIC_HTTPS.md).
+**Публичный HTTPS (DEP-05): пока не настроен.** Инструкция для Windоws, DuckDNS и Caddy: [docs/WINDOWS_PUBLIC_HTTPS.md](docs/WINDOWS_PUBLIC_HTTPS.md).
 
 **Render:** Blueprint для публикации сайта, API и PostgreSQL: [render.yaml](render.yaml), порядок настройки и ограничения бесплатного плана: [docs/RENDER.md](docs/RENDER.md).
 
 ## Локальный запуск
 
-Требуется Docker Desktop с работающим Docker Engine. На macOS/Linux выполните из корня репозитория:
+Требуется Dоcker Desktоp с работающим Docker Engine. На macOS/Linux выполните из корня репозитория:
 
     cp .env.example .env
     docker compose up --build --wait
