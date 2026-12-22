@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import re
 from typing import Annotated
 
@@ -254,44 +253,8 @@ def certificate_pdf(code: str, db: SessionDep):
     certificate = db.get(Certificate, normalize_code(code)) if normalize_code(code) else None
     if certificate is None or certificate.revoked_at is not None:
         raise HTTPException(404, "Certificate not found")
-    from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFError, TTFont
-    from reportlab.pdfgen import canvas
-    output = io.BytesIO()
-    page = landscape(A4)
-    document = canvas.Canvas(output, pagesize=page)
-    font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-    if not pdfmetrics.getRegisteredFontNames() or "DejaVu" not in pdfmetrics.getRegisteredFontNames():
-        try:
-            pdfmetrics.registerFont(TTFont("DejaVu", font_path))
-            font_name = "DejaVu"
-        except (OSError, TTFError):
-            font_name = "Helvetica"
-    else:
-        font_name = "DejaVu"
-    width, height = page
-    document.setTitle(f"Certificate {certificate.code}")
-    document.setStrokeColorRGB(0.75, 0.02, 0.08)
-    document.setLineWidth(4)
-    document.rect(28, 28, width - 56, height - 56)
-    document.setFillColorRGB(0.12, 0.12, 0.14)
-    document.setFont(font_name, 28)
-    document.drawCentredString(width / 2, height - 110, "Certificate of Completion")
-    document.setFont(font_name, 15)
-    document.drawCentredString(width / 2, height - 170, "This certifies that")
-    document.setFillColorRGB(0.75, 0.02, 0.08)
-    document.setFont(font_name, 26)
-    document.drawCentredString(width / 2, height - 220, certificate.student_name[:100])
-    document.setFillColorRGB(0.12, 0.12, 0.14)
-    document.setFont(font_name, 15)
-    document.drawCentredString(width / 2, height - 270, "successfully completed the course")
-    document.setFont(font_name, 20)
-    document.drawCentredString(width / 2, height - 315, certificate.course_title[:120])
-    document.setFont(font_name, 11)
-    document.drawCentredString(width / 2, 85, f"Certificate code: {certificate.code} · Issued: {certificate.issued_at:%Y-%m-%d}")
-    document.save()
-    return RawResponse(output.getvalue(), media_type="application/pdf", headers={
+    from certificate_pdf import render_certificate
+    return RawResponse(render_certificate(certificate), media_type="application/pdf", headers={
         "Content-Disposition": f'attachment; filename="{certificate.code}.pdf"',
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",

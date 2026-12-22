@@ -43,7 +43,7 @@ jobs:
       - name: Lint API source
         run: ruff check course-catalog-api/test_project_rules.py course-catalog-api/certificate_codes.py course-catalog-api/feature_routes.py course-catalog-api/video_processing.py course-catalog-api/alembic/versions/0011_certificate_codes.py course-catalog-api/auth.py course-catalog-api/bootstrap.py course-catalog-api/config.py course-catalog-api/graphql_api.py course-catalog-api/main.py course-catalog-api/models.py course-catalog-api/problem.py course-catalog-api/realtime.py course-catalog-api/reindex.py course-catalog-api/schemas.py course-catalog-api/services.py course-catalog-api/check_all.py course-catalog-api/alembic/versions/0008_finalize_course_video_schema.py course-catalog-api/alembic/versions/0009_course_certificates.py
       - name: Lint media storage
-        run: ruff check course-catalog-api/test_session_security.py course-catalog-api/test_live_ai_transport.py course-catalog-api/security.py course-catalog-api/alembic/versions/0013_remove_refresh_sessions.py course-catalog-api/media_storage.py course-catalog-api/test_media_storage.py course-catalog-api/alembic/versions/0012_media_chunks.py
+        run: ruff check course-catalog-api/test_session_security.py course-catalog-api/test_live_ai_transport.py course-catalog-api/security.py course-catalog-api/alembic/versions/0013_remove_refresh_sessions.py course-catalog-api/media_storage.py course-catalog-api/test_media_storage.py course-catalog-api/alembic/versions/0012_media_chunks.py course-catalog-api/certificate_pdf.py course-catalog-api/test_certificate_pdf.py
       - name: Audit backend dependencies
         run: pip-audit -r course-catalog-api/requirements.txt
       - name: Build and start all services
@@ -51,7 +51,7 @@ jobs:
       - name: Verify Alembic and SQLAlchemy models match
         run: docker compose exec -T api alembic check
       - name: Run regression tests
-        run: docker compose exec -T api python -m unittest test_project_rules test_media_storage test_session_security test_live_ai_transport
+        run: docker compose exec -T api python -m unittest test_project_rules test_media_storage test_session_security test_live_ai_transport test_certificate_pdf
       - name: Run black-box API and web checks
         env:
           MAX_VIDEO_MB: "1"
